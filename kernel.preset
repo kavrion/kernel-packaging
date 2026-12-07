@@ -1,0 +1,11 @@
+# mkinitcpio preset for kernel (skeleton).
+# ALL_kver must point to the installed kernel image once the package ships it.
+
+ALL_config="/etc/mkinitcpio.conf"
+ALL_kver="/usr/lib/modules/0.1.0-kernel/vmlinuz"
+
+PRESETS=('default')
+
+default_image="/boot/initramfs-kernel.img"
+#default_uki="/efi/EFI/Linux/kernel-linux.efi"
+default_options="--splash=/usr/share/systemd/bootctl/splash-arch.bmp"
