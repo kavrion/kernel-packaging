@@ -8,7 +8,7 @@ pkgrel=1
 pkgdesc='kernel: Rust kernel with Linux userspace ABI and Arch compatibility'
 arch=(x86_64)
 url='https://github.com/equislinux/kernel'
-license=(GPL-3.0-or-later)
+license=('GPL-3.0-or-later' 'LicenseRef-Kavrion-Commercial')
 depends=(
   coreutils
   initramfs

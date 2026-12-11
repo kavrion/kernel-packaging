@@ -18,7 +18,7 @@ Valores actuales del `PKGBUILD`:
 | `pkgname` | `kernel`, `kernel-headers` |
 | `pkgver` / `pkgrel` | `0.1.0` / `1` |
 | `arch` | `x86_64` |
-| `license` | `GPL-3.0-or-later` |
+| `license` | `GPL-3.0-or-later OR LicenseRef-Kavrion-Commercial` |
 | `depends` | `coreutils`, `initramfs`, `kmod` |
 | `optdepends` | `linux-firmware` |
 | `makedepends` | `rust`, `cargo`, `binutils`, `cpio`, `zstd` |

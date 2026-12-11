@@ -45,7 +45,7 @@ todavía un objetivo de F3. No ejecutes `makepkg` esperando un kernel funcional:
 | [`../rust-toolchain.toml`](../rust-toolchain.toml) | Pin de toolchain del workspace | Canal 1.100.0 y targets | Solo como referencia; `makepkg` no lo usa |
 | [`tecnica.md`](tecnica.md) | Diseño detallado | Paquete, ruta de build, mkinitcpio, UKI, Secure Boot, `[x]`, versionado, integración con X y testing | Para entender o cambiar el empaquetado |
 | [`estructura.md`](estructura.md) | Organización y flujos | Árbol, responsabilidad de cada fichero, flujo previsto, dónde añadir presets/hooks/UKI y límites | Antes de añadir una pieza nueva |
-| [`../LICENSE`](../LICENSE) y [`../NOTICE`](../NOTICE) | Licencia y atribución | GPL-3.0-or-later y copyright | Distribución |
+| [`../LICENSE`](../LICENSE) y [`../NOTICE`](../NOTICE) | Licencia y atribución | doble licencia GPL-3.0-or-later/comercial y copyright | Distribución |
 
 ## Mapa por tarea
 
