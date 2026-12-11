@@ -4,9 +4,11 @@
 
 ## 1. Propósito
 
-Empaquetar kernel como un kernel Arch de primera clase, instalable y reversible,
-sin reemplazar a `linux`. Este repo contiene la receta y las plantillas de
-arranque, no el código del kernel ni un crate Rust.
+Empaquetar el kernel Kavrion de forma instalable y reversible, sustituyendo al
+kernel Linux pero sin romper las dependencias Arch: el paquete objetivo
+`kavrion-kernel` provee `linux` y `kavrion-kernel-policy` aplica la política de
+kernels y hooks. Este repo contiene la receta y las plantillas de arranque, no
+el código del kernel ni un crate Rust.
 
 ## 2. Paquete
 
@@ -128,6 +130,24 @@ las opciones de cmdline/firma están comentadas. Es material de partida para F3.
 No hay post-hook de mkinitcpio que firme cada imagen generada ni instalación de
 claves desde el paquete. En Secure Boot, el `.cmdline` embebido en la UKI manda;
 por eso la configuración de cmdline debe hacerse antes de firmar.
+
+## 5.5 Integración con xpm y política de kernels (2026-12-11)
+
+- xpm es el gestor oficial y consumirá repos Arch/pacman en formato ALPM,
+  además del repo `[x]`.
+- Paquete objetivo: `kavrion-kernel`, con `provides=('linux')` y
+  `conflicts`/`replaces` contra `linux`, `linux-lts`, `linux-zen`,
+  `linux-hardened` y variantes. Controla UKI, generaciones y rollback.
+- Paquete de política: `kavrion-kernel-policy`, instalable por xpm, con
+  kernels bloqueados, paquetes protegidos y hooks permitidos/prohibidos.
+- xpm bloquea `linux`/`linux-lts`/etc. salvo `--force`.
+- Perfil por defecto `kavrion`; `arch-compat` opcional para repos Arch.
+- “Sin Linux” = sin kernel Linux. `linux-api-headers`, `linux-firmware` y
+  `linux-headers`/DKMS son piezas modulares opcionales.
+- Modularización: compilación opcional y ABI propia de módulos cargables en
+  caliente; los módulos binarios de Linux/Arch no son compatibles.
+- El `PKGBUILD` actual es un esqueleto con nombres antiguos; el renombrado y la
+  política se implementan en el workstream de integración Arch.
 
 ## 6. Repositorio `[x]` (objetivo, no implementado)
 

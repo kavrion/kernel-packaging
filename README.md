@@ -22,7 +22,31 @@ desde la raíz del workspace. El paquete Arch **todavía no** se construye:
   por el `PKGBUILD`.
 - `sb-sign.sh` firma una imagen de forma manual; no hay post-hook de mkinitcpio
   instalado que lo invoque.
-- Los nombres de paquete siguen siendo `kernel` y `kernel-headers`.
+- Los nombres de paquete del esqueleto siguen siendo `kernel` y
+  `kernel-headers`; el objetivo es `kavrion-kernel` (ver arriba).
+
+## Reorientación 2026-12-11: kernel provider y xpm
+
+La dirección aprobada cambia el objetivo de empaquetado:
+
+- xpm es el gestor oficial de Kavrion y consumirá repos Arch/pacman (ALPM),
+  además del repo propio `[x]`.
+- El paquete objetivo pasa a ser **`kavrion-kernel`**: provee `linux` mediante
+  `provides=('linux')` y declara `conflicts`/`replaces` contra `linux`,
+  `linux-lts`, `linux-zen`, `linux-hardened` y variantes.
+- **`kavrion-kernel-policy`** contiene las reglas desacopladas de bloqueo,
+  paquetes protegidos y hooks; se instala con xpm.
+- xpm bloquea kernels Arch salvo `--force`.
+- Perfil por defecto `kavrion`; perfil opcional `arch-compat`.
+- “Sin Linux” significa sin el kernel Linux: el userland Arch y piezas como
+  `linux-api-headers`, `linux-firmware` o `linux-headers`/DKMS son modulares y
+  opcionales.
+- La modularización incluye piezas compiladas opcionales y una ABI propia de
+  módulos cargables en caliente.
+
+El `PKGBUILD` actual sigue siendo un esqueleto con los nombres antiguos
+`kernel`/`kernel-headers`; el renombrado y la política se implementarán en el
+workstream de integración Arch. Detalle en `docs/tecnica.md`.
 
 ## Build F0.1 (funciona, fuera de este repo)
 
