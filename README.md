@@ -1,151 +1,140 @@
 # kernel-packaging
 
-Empaquetado Arch del kernel: receta `PKGBUILD`, preset de mkinitcpio, UKI,
-firma Secure Boot y publicación futura en `[x]`. Este repo **no es un crate**:
-no tiene `Cargo.toml` y no se compila con `cargo`.
+Empaquetado Arch/Kavrion del kernel: receta `kavrion-kernel`, política de
+instalación `kavrion-kernel-policy`, plantillas de arranque (KBI, Secure Boot)
+y pruebas locales. Este repo **no es un crate**: no tiene `Cargo.toml` y no se
+compila con `cargo`.
 
 ## Estado actual
 
-El artefacto de arranque de F0.1 se construye fuera de este repo, con `xtask`
-desde la raíz del workspace. El paquete Arch **todavía no** se construye:
+- `kavrion-kernel` ya se empaqueta y se instala con `makepkg`/xpm a partir del
+  artefacto UEFI que produce `cargo xtask uefi --release` en el workspace.
+- El paquete provee `linux` para resolver dependencias Arch, pero **no instala
+  un kernel Linux**, no usa `/usr/lib/modules/<uname -r>/` y no ejecuta
+  `mkinitcpio` ni `depmod`.
+- El kernel vive en `/usr/lib/kavrion/kernel/<version>/{kernel.efi,initramfs.cpio}`; el KBI, las
+  generaciones y la entrada de arranque los gestiona el tooling `x`.
+- `kavrion-kernel-policy` es un paquete de datos TOML que xpm lee y valida; no
+  ejecuta código en el gestor.
+- `x kernel sync` construye el KBI (PE + sección `.kavrion` con el initramfs)
+  y `xgen` archiva kernel/initramfs/KBI para generaciones y rollback.
+- La receta es funcional para desarrollo; el build reproducible desde tarball
+  para release (`xtask dist`) aún no está cableado.
 
-- `cargo xtask uefi [--release]` compila el stub y deja el PE en
-  `target/x86_64-unknown-uefi/{debug,release}/kernel-uefi.efi`.
-- `cargo xtask image [--release]` copia ese PE a
-  `esp/EFI/BOOT/BOOTX64.EFI`.
-- `PKGBUILD` es un esqueleto: `source=()` y `sha256sums=()` están vacíos,
-  `build()` solo imprime un aviso y `_package` no instala `vmlinuz` ni módulos.
-  **No ejecutar `makepkg` esperando un paquete funcional.**
-- `kernel.preset` apunta a `/usr/lib/modules/0.1.0-kernel/vmlinuz`, que el
-  paquete aún no instala.
-- `uki.conf` es una plantilla y no está referenciada por el preset ni instalada
-  por el `PKGBUILD`.
-- `sb-sign.sh` firma una imagen de forma manual; no hay post-hook de mkinitcpio
-  instalado que lo invoque.
-- Los nombres de paquete del esqueleto siguen siendo `kernel` y
-  `kernel-headers`; el objetivo es `kavrion-kernel` (ver arriba).
+## Paquetes
 
-## Reorientación 2026-12-11: kernel provider y xpm
+### kavrion-kernel
 
-La dirección aprobada cambia el objetivo de empaquetado:
+| Campo | Valor |
+|---|---|
+| `pkgname` | `kavrion-kernel` |
+| `provides` | `linux`, `kavrion-kernel-abi=1` |
+| `conflicts`/`replaces` | `linux`, `linux-lts`, `linux-zen`, `linux-hardened`, `linux-rt`, `linux-rt-lts` |
+| `license` | `GPL-3.0-or-later OR LicenseRef-Kavrion-Commercial` |
+| `install` | `kavrion-kernel.install` (sin mkinitcpio/depmod) |
 
-- xpm es el gestor oficial de Kavrion y consumirá repos Arch/pacman (ALPM),
-  además del repo propio `[x]`.
-- El paquete objetivo pasa a ser **`kavrion-kernel`**: provee `linux` mediante
-  `provides=('linux')` y declara `conflicts`/`replaces` contra `linux`,
-  `linux-lts`, `linux-zen`, `linux-hardened` y variantes.
-- **`kavrion-kernel-policy`** contiene las reglas desacopladas de bloqueo,
-  paquetes protegidos y hooks; se instala con xpm.
-- xpm bloquea kernels Arch salvo `--force`.
-- Perfil por defecto `kavrion`; perfil opcional `arch-compat`.
-- “Sin Linux” significa sin el kernel Linux: el userland Arch y piezas como
-  `linux-api-headers`, `linux-firmware` o `linux-headers`/DKMS son modulares y
-  opcionales.
-- La modularización incluye piezas compiladas opcionales y una ABI propia de
-  módulos cargables en caliente.
-
-El `PKGBUILD` actual sigue siendo un esqueleto con los nombres antiguos
-`kernel`/`kernel-headers`; el renombrado y la política se implementarán en el
-workstream de integración Arch. Detalle en `docs/tecnica.md`.
-
-## Build F0.1 (funciona, fuera de este repo)
-
-Desde la raíz del workspace:
-
-```bash
-# PE UEFI suelto
-cargo xtask uefi
-cargo xtask uefi --release
-
-# Staging en la ESP para QEMU/OVMF
-cargo xtask image
-cargo xtask image --release
-```
-
-Rutas resultantes:
+Contenido:
 
 ```text
-target/x86_64-unknown-uefi/debug/kernel-uefi.efi
-target/x86_64-unknown-uefi/release/kernel-uefi.efi
-esp/EFI/BOOT/BOOTX64.EFI
+/usr/lib/kavrion/kernel/<version>/
+  kernel.efi
+  initramfs.cpio
+  abi
+  arch
+  module-abi
+  pkgbase
+  version
+/usr/lib/kavrion/kernel/current -> <version>
+/usr/lib/kavrion/kernel/kavrion-kernel-sync
+/usr/share/licenses/kavrion-kernel/
 ```
 
-`esp/` es un artefacto local ignorado por git; `cargo xtask image` lo crea y
-`run`/`screenshot` también lo preparan. Este PE es el arranque de F0.1, no un
-`vmlinuz` Linux ni un módulo `.ko`.
+### kavrion-kernel-policy
 
-## Contrato con Arch
+Paquete `arch=(any)`, sin dependencias duras ni scriptlets. Instala:
 
-Objetivo de F3:
+```text
+/usr/share/kavrion/kernel-policy/policy.toml
+/usr/lib/kavrion/kernel-policy/schema.txt
+/usr/lib/kavrion/kernel-policy/README
+```
 
-- `/usr/lib/modules/$(uname -r)/vmlinuz` + fichero `pkgbase`.
-- Headers en `build/` y `/usr/src/kernel`.
-- Módulos zstd y `depmod` mediante hook de pacman.
-- Preset `/etc/mkinitcpio.d/kernel.preset`.
-- Dependencias: `coreutils`, `initramfs` (mkinitcpio), `kmod`.
-- Convivencia con `linux`: no lo reemplaza; entrada de boot separada.
+La política define perfiles `kavrion` y `arch-compat`, bloquea kernels Arch
+salvo `--force`, protege los paquetes `kavrion-kernel*`, avisa sobre DKMS y
+declara acciones integradas (`kernel-sync`, `policy-reload`, `module-index`).
+La acción `module-index` se aplica a `kavrion-module-*` y regenera
+`modules.dep` al instalar/actualizar/eliminar módulos. El diseño completo está
+en la documentación interna `docs/25`.
 
-## Empaquetado objetivo (F3, no disponible)
+## Build local
 
-Cuando `build()` y `_package` estén cableados, el flujo será:
+El `PKGBUILD` de `kavrion-kernel` acepta dos fuentes:
+
+1. `kernel.efi` en el directorio del `PKGBUILD` (build con artefacto externo).
+2. El workspace local: detecta `../../Cargo.toml` y ejecuta
+   `cargo xtask uefi --release --offline`. Se puede forzar con
+   `KAVRION_WORKSPACE=/ruta/al/workspace`.
 
 ```bash
-makepkg -s
-sudo pacman -U kernel-*.pkg.tar.zst kernel-headers-*.pkg.tar.zst
-sudo mkinitcpio -P
-sudo bootctl list
+# Desde la raíz del workspace:
+cargo xtask uefi --release
+
+# Kernel:
+cd repos/kernel-packaging
+makepkg -f --nodeps --noconfirm
+
+# Política:
+cd policy
+makepkg -f --nodeps --noconfirm
+
+# Comprobaciones locales (sin root, sin red, sin QEMU):
+bash tests/run.sh
 ```
 
-Hoy esos comandos no producen un kernel instalable: faltan la fuente, la
-instalación de `vmlinuz`, los módulos y los headers.
+`tests/run.sh` valida sintaxis Bash, el esquema TOML, el sha256 de la política
+fijado en su `PKGBUILD`, `makepkg --printsrcinfo` y que el paquete del kernel
+no instala en `/usr/lib/modules` ni llama a `mkinitcpio`/`depmod`.
 
-## Ficheros
-
-| Fichero | Uso |
-|---|---|
-| `PKGBUILD` | receta del paquete (esqueleto) |
-| `kernel.preset` | preset de mkinitcpio (plantilla) |
-| `uki.conf` | configuración de UKI (plantilla, sin cablear) |
-| `sb-sign.sh` | firma Secure Boot manual; no es un hook |
-| `rust-toolchain.toml` | pin de toolchain del workspace; no lo usa `makepkg` |
-| `docs/README.md` | índice y estado |
-| `docs/tecnica.md` | diseño detallado |
-| `docs/estructura.md` | árbol y dónde añadir piezas |
-
-## Firma manual (opcional)
-
-`sb-sign.sh` comprueba que la imagen existe, que hay clave y certificado, y
-evita firmar dos veces:
+## Instalación con xpm
 
 ```bash
-./sb-sign.sh imagen.efi
-KERNEL_SB_KEY=/etc/kernel/secure-boot/db.key \
-KERNEL_SB_CERT=/etc/kernel/secure-boot/db.crt \
-  ./sb-sign.sh imagen.efi
+xpm -S kavrion-kernel kavrion-kernel-policy
 ```
 
-Las claves no se guardan en este repo. El script no instala nada ni se integra
-todavía en mkinitcpio.
+- `xpm` aplica `kavrion-kernel-policy` antes de resolver y después del plan:
+  `linux` se bloquea salvo `--force`; los paquetes que dependen de `linux` se
+  resuelven con `kavrion-kernel` por `provides`.
+- Los scriptlets de `kavrion-kernel` no se ejecutan; xpm ejecuta la acción
+  `kernel-sync` (KBI/generaciones) según la política.
+- El `.INSTALL` incluido es un fallback para `pacman`/`makepkg` y también evita
+  `mkinitcpio`/`depmod`.
 
-## Próximos pasos
+## KBI, generaciones y Secure Boot
 
-1. Cablear `source=()` con el tarball/tag real del kernel.
-2. Implementar `build()`/`_package` usando el PE de `cargo xtask uefi`.
-3. Instalar `vmlinuz`, módulos y headers; validar el preset de mkinitcpio.
-4. Añadir hook de pacman y post-hook de firma; cablear `uki.conf`.
-5. Firmas de release, SBOM y publicación en `[x]`.
-6. Prueba de instalación en QEMU y rollback a Linux.
+- `kernel.preset` y `uki.conf` quedan como material de referencia del modelo
+  anterior basado en mkinitcpio; el flujo actual es `x kernel sync` (KBI).
+- El KBI es el PE de Kavrion con una sección `.kavrion` (nombre lógico
+  `.kavrion.initrd`) que contiene el initramfs; el stub prefiere la sección y
+  cae al fichero `EFI/BOOT/initramfs.cpio` de la ESP.
+- `sb-sign.sh` sigue siendo un helper manual de firma; no instala claves ni se
+  ejecuta desde el paquete. Secure Boot firma el KBI completo.
+- El KBI y la entrada de arranque se generan fuera del `PKGBUILD`; el paquete
+  solo instala el PE, el initramfs y los metadatos.
 
 ## Documentación
 
 - [`docs/README.md`](docs/README.md): índice y estado.
-- [`docs/tecnica.md`](docs/tecnica.md): paquete, mkinitcpio, UKI, Secure Boot,
-  versionado y testing.
+- [`docs/tecnica.md`](docs/tecnica.md): paquete, política, KBI, versionado y
+  testing.
 - [`docs/estructura.md`](docs/estructura.md): árbol, responsabilidades y dónde
-  añadir presets/hooks.
+  añadir piezas.
+- Documentación interna: `docs/23`, `docs/24` y `docs/25` de `kernel-meta`.
+
 ## Licencia
 
-Doble licencia: GPL-3.0-or-later o comercial Kavrion - X - Xscriptor. Copyright (C) 2026 Kavrion - X - Xscriptor <x@xscriptor.com>. Ver `LICENSE`, `LICENSE-GPL-3.0` y `COMMERCIAL.md`.
+Doble licencia: GPL-3.0-or-later o comercial Kavrion - X - Xscriptor.
+Copyright (C) 2026 Kavrion - X - Xscriptor <x@xscriptor.com>. Ver `LICENSE`,
+`LICENSE-GPL-3.0` y `COMMERCIAL.md`.
 
 ## Workspace
 

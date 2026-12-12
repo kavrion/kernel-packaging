@@ -1,67 +1,114 @@
-# Maintainer: kernel contributors
-# Skeleton PKGBUILD for the kernel. It is valid Bash but intentionally does
-# not build a kernel until the F0/F3 artifacts exist.
+# Maintainer: Kavrion - X - Xscriptor <x@xscriptor.com>
+# kavrion-kernel: Kavrion kernel package. It provides `linux` to satisfy
+# Arch package dependencies, but it does not install any Linux kernel, Linux
+# modules or mkinitcpio/depmod layout. KBI and generations are managed by the
+# Kavrion `x` tooling, not by Arch kernel hooks.
 
-pkgbase=kernel
+pkgname=kavrion-kernel
 pkgver=0.1.0
 pkgrel=1
-pkgdesc='kernel: Rust kernel with Linux userspace ABI and Arch compatibility'
+pkgdesc='Kavrion kernel with Linux userland ABI and Kavrion module ABI (KMA)'
 arch=(x86_64)
-url='https://github.com/equislinux/kernel'
+url='https://github.com/kavrion/kernel'
 license=('GPL-3.0-or-later' 'LicenseRef-Kavrion-Commercial')
-depends=(
-  coreutils
-  initramfs
-  kmod
-)
+depends=()
 optdepends=(
-  'linux-firmware: firmware for some devices'
+  'linux-firmware: firmware blobs for real hardware'
+  'kavrion-kernel-policy: install policy and profiles for xpm'
+)
+provides=('linux' 'kavrion-kernel-abi=1')
+conflicts=(
+  'linux'
+  'linux-lts'
+  'linux-zen'
+  'linux-hardened'
+  'linux-rt'
+  'linux-rt-lts'
+)
+replaces=(
+  'linux'
+  'linux-lts'
+  'linux-zen'
+  'linux-hardened'
+  'linux-rt'
+  'linux-rt-lts'
 )
 makedepends=(
-  rust
-  cargo
-  binutils
-  cpio
-  zstd
+  'rust'
+  'cargo'
+  'binutils'
+  'cpio'
+  'zstd'
+  'git'
 )
-options=(!strip)
-source=()
-sha256sums=()
+options=(!strip !debug)
+install=kavrion-kernel.install
+source=(
+  'LICENSE'
+  'LICENSE-GPL-3.0'
+  'COMMERCIAL.md'
+  'NOTICE'
+  'kavrion-kernel-sync'
+)
+sha256sums=(
+  'SKIP'
+  'SKIP'
+  'SKIP'
+  'SKIP'
+  'SKIP'
+)
 
-prepare() {
-  :
-}
-
+# Development build path: use a prebuilt kernel.efi from $startdir or build
+# the UEFI artifact from the local workspace. Release builds will use a
+# source tarball produced by `xtask dist` (not wired yet).
 build() {
-  echo "kernel: build is not wired yet (see the internal project roadmap, F0/F3)"
+  if [[ -f "$startdir/kernel.efi" && -f "$startdir/initramfs.cpio" ]]; then
+    cp "$startdir/kernel.efi" "$startdir/initramfs.cpio" "$srcdir/"
+    return 0
+  fi
+
+  local workspace="${KAVRION_WORKSPACE:-$startdir/../..}"
+  if [[ ! -f "$workspace/Cargo.toml" || ! -d "$workspace/repos/kernel" ]]; then
+    printf 'kavrion-kernel: no kernel.efi/initramfs.cpio and no Kavrion workspace at %s\n' \
+      "$workspace" >&2
+    printf 'kavrion-kernel: set KAVRION_WORKSPACE or place both files in %s\n' \
+      "$startdir" >&2
+    return 1
+  fi
+
+  if [[ -f "$workspace/scripts/env.sh" ]]; then
+    # shellcheck disable=SC1090
+    source "$workspace/scripts/env.sh"
+  fi
+  ( cd "$workspace" && cargo xtask image --release --offline )
+  cp "$workspace/esp/EFI/BOOT/BOOTX64.EFI" "$srcdir/kernel.efi"
+  cp "$workspace/esp/EFI/BOOT/initramfs.cpio" "$srcdir/initramfs.cpio"
 }
 
-_package() {
-  local modulesdir="$pkgdir/usr/lib/modules/${pkgver}-kernel"
+package() {
+  local kver="${pkgver}-kavrion"
+  local dest="$pkgdir/usr/lib/kavrion/kernel/$kver"
 
-  install -d "$modulesdir"
-  # TODO(F0): install the real kernel PE/kernel image here.
-  # install -Dm644 kernel.efi "$modulesdir/vmlinuz"
-  echo "kernel" > "$pkgdir/usr/lib/modules/${pkgver}-kernel/pkgbase"
+  install -d "$dest"
+  install -Dm644 "$srcdir/kernel.efi" "$dest/kernel.efi"
+  install -Dm644 "$srcdir/initramfs.cpio" "$dest/initramfs.cpio"
+  install -Dm644 "$srcdir/kavrion-kernel-sync" \
+    "$pkgdir/usr/lib/kavrion/kernel/kavrion-kernel-sync"
 
-  # TODO(F1): install modules with zstd compression and INSTALL_MOD_STRIP=1.
-  # depmod is run by the pacman hook, not here.
+  printf '%s\n' "kavrion-kernel" > "$dest/pkgbase"
+  printf '%s\n' "$pkgver" > "$dest/version"
+  printf '%s\n' "1" > "$dest/abi"
+  printf '%s\n' "x86_64" > "$dest/arch"
+  printf '%s\n' "KMA 1" > "$dest/module-abi"
+
+  ln -s "$kver" "$pkgdir/usr/lib/kavrion/kernel/current"
+
+  install -Dm644 "$srcdir/LICENSE" \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$srcdir/LICENSE-GPL-3.0" \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE-GPL-3.0"
+  install -Dm644 "$srcdir/COMMERCIAL.md" \
+    "$pkgdir/usr/share/licenses/$pkgname/COMMERCIAL.md"
+  install -Dm644 "$srcdir/NOTICE" \
+    "$pkgdir/usr/share/licenses/$pkgname/NOTICE"
 }
-
-package_kernel() {
-  _package
-}
-
-_package-headers() {
-  local builddir="$pkgdir/usr/lib/modules/${pkgver}-kernel/build"
-  install -d "$builddir"
-  # TODO(F0): install build tree, Module.symvers, scripts and headers.
-  install -d "$pkgdir/usr/src"
-  ln -s "/usr/lib/modules/${pkgver}-kernel/build" "$pkgdir/usr/src/kernel"
-}
-
-package_kernel-headers() {
-  _package-headers
-}
-
-pkgname=(kernel kernel-headers)

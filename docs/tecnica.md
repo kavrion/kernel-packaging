@@ -1,184 +1,185 @@
 # kernel-packaging — documentación técnica
 
-**Versión:** 0.3 · **Estado:** esqueleto (F3); artefacto F0.1 disponible fuera del repo
+**Versión:** 0.4 · **Estado:** `kavrion-kernel` y `kavrion-kernel-policy`
+empaquetables en local; build reproducible de release pendiente; KBI probado
+en QEMU/OVMF.
 
 ## 1. Propósito
 
 Empaquetar el kernel Kavrion de forma instalable y reversible, sustituyendo al
-kernel Linux pero sin romper las dependencias Arch: el paquete objetivo
-`kavrion-kernel` provee `linux` y `kavrion-kernel-policy` aplica la política de
-kernels y hooks. Este repo contiene la receta y las plantillas de arranque, no
-el código del kernel ni un crate Rust.
+kernel Linux sin romper las dependencias Arch: `kavrion-kernel` provee `linux`
+y `kavrion-kernel-policy` aplica la política de kernels y hooks. Este repo
+contiene las recetas, la política y las plantillas de arranque, no el código
+del kernel ni un crate Rust.
 
-## 2. Paquete
-
-Valores actuales del `PKGBUILD`:
+## 2. Paquete `kavrion-kernel`
 
 | Campo | Valor |
 |---|---|
-| `pkgbase` | `kernel` |
-| `pkgname` | `kernel`, `kernel-headers` |
+| `pkgname` | `kavrion-kernel` |
 | `pkgver` / `pkgrel` | `0.1.0` / `1` |
 | `arch` | `x86_64` |
 | `license` | `GPL-3.0-or-later OR LicenseRef-Kavrion-Commercial` |
-| `depends` | `coreutils`, `initramfs`, `kmod` |
-| `optdepends` | `linux-firmware` |
-| `makedepends` | `rust`, `cargo`, `binutils`, `cpio`, `zstd` |
-| `options` | `!strip` |
+| `provides` | `linux`, `kavrion-kernel-abi=1` |
+| `conflicts`/`replaces` | `linux`, `linux-lts`, `linux-zen`, `linux-hardened`, `linux-rt`, `linux-rt-lts` |
+| `depends` | ninguno |
+| `optdepends` | `linux-firmware`, `kavrion-kernel-policy` |
+| `makedepends` | `rust`, `cargo`, `binutils`, `cpio`, `zstd`, `git` |
+| `install` | `kavrion-kernel.install` |
 
-`depends` usa `initramfs` (el proveedor de mkinitcpio), no un nombre de paquete
-concreto. `pkgname=(kernel kernel-headers)` está al final del fichero y las
-funciones son `package_kernel` y `package_kernel-headers`.
+`provides=('linux')` es un metadato: no instala Linux ni su código; solo dice
+al resolvedor que `kavrion-kernel` cubre la dependencia llamada `linux`. Las
+dependencias versionadas (`linux>=6.12`, `linux=6.12.1`) no se satisfacen con
+un provide sin versión; xpm debe fallar o usar `--assume-installed` de forma
+explícita.
 
-## 3. Ruta de build real (F0.1) y estado del PKGBUILD
-
-La ruta que hoy produce un artefacto arrancable es `xtask`, no `makepkg`, y se
-ejecuta desde la raíz del workspace:
-
-```bash
-cargo xtask uefi [--release]
-# -> target/x86_64-unknown-uefi/{debug,release}/kernel-uefi.efi
-
-cargo xtask image [--release]
-# -> esp/EFI/BOOT/BOOTX64.EFI
-```
-
-`uefi` compila `kernel` con `--target x86_64-unknown-uefi --features uefi
---bin kernel-uefi`; `image` copia el PE a la ESP de staging. `run` y
-`screenshot` también llaman a `image`.
-
-El `PKGBUILD` sigue siendo un esqueleto y **no construye** un paquete:
-
-- `source=()` y `sha256sums=()` están vacíos.
-- `build()` solo imprime `kernel: build is not wired yet...`.
-- `_package` crea `/usr/lib/modules/${pkgver}-kernel/` y escribe `pkgbase`,
-  pero no instala `vmlinuz` ni módulos.
-- `_package-headers` crea directorios y el symlink `/usr/src/kernel`, pero no
-  instala headers.
-- No hay fichero `kernel.install` ni hook de pacman.
-
-Por eso `makepkg` no es todavía una prueba válida del paquete.
-
-### 3.1 Cableado previsto (F3)
-
-1. **prepare**: fuente real (tarball/tag), parches y `localversion`.
-2. **build**: `cargo xtask uefi --release` (o el build que produzca el
-   artefacto instalable) y userland/initramfs si aplica.
-3. **_package**: instalar el PE del kernel como `vmlinuz`, `pkgbase` y módulos
-   comprimidos zstd; `depmod` lo ejecuta el hook de pacman.
-4. **_package-headers**: `/usr/lib/modules/$(ver)/build` y `/usr/src/kernel`.
-5. **install**: hook de pacman para `mkinitcpio -P` y `depmod`.
-
-Regla: el kernel instalado debe aparecer en
-`/usr/lib/modules/$(uname -r)/` con el fichero `pkgbase`.
-
-## 4. mkinitcpio
-
-`kernel.preset` es una plantilla para `/etc/mkinitcpio.d/`:
+### 2.1 Contenido instalado
 
 ```text
-ALL_config="/etc/mkinitcpio.conf"
-ALL_kver="/usr/lib/modules/0.1.0-kernel/vmlinuz"
-PRESETS=('default')
-default_image="/boot/initramfs-kernel.img"
-#default_uki="/efi/EFI/Linux/kernel-linux.efi"
-default_options="--splash=/usr/share/systemd/bootctl/splash-arch.bmp"
+/usr/lib/kavrion/kernel/<pkgver>-kavrion/
+  kernel.efi        PE/COFF del kernel (artefacto de xtask)
+  initramfs.cpio    initramfs de arranque (artefacto de xtask image)
+  abi               1
+  arch              x86_64
+  module-abi        KMA 1
+  pkgbase           kavrion-kernel
+  version           <pkgver>
+/usr/lib/kavrion/kernel/current -> <pkgver>-kavrion
+/usr/lib/kavrion/kernel/kavrion-kernel-sync
+/usr/share/licenses/kavrion-kernel/
 ```
 
-- `ALL_kver` apunta a una ruta que el `PKGBUILD` todavía no instala.
-- Solo hay preset `default`; no hay `fallback`.
-- La línea `default_uki` está comentada: el preset genera una initramfs, no una
-  UKI, por defecto.
-- `HOOKS` no se fija aquí; se toman de `/etc/mkinitcpio.conf`. El diseño de
-  proyecto asume una base Arch (`base systemd autodetect microcode modconf kms
-  keyboard keymap consolefont block filesystems fsck`) y compresión zstd, pero
-  este repo no la configura.
-- `uki.conf` no está referenciado por el preset actual.
+No se instala `/usr/lib/modules/<uname -r>/vmlinuz`, `System.map`, `config` ni
+módulos Linux. Así los hooks de mkinitcpio/depmod de Arch no se disparan por
+ruta y `depmod` no encuentra un árbol Linux falso.
 
-## 5. UKI y Secure Boot
+### 2.2 Build
 
-### UKI
+`build()` acepta dos fuentes:
 
-`uki.conf` es una plantilla de configuración de UKI:
+1. `kernel.efi` e `initramfs.cpio` en el directorio del `PKGBUILD` (artefactos
+   prebuilt).
+2. `KAVRION_WORKSPACE` o el workspace detectado en `../..`: ejecuta
+   `cargo xtask image --release --offline` y copia
+   `esp/EFI/BOOT/BOOTX64.EFI` e `esp/EFI/BOOT/initramfs.cpio`.
 
-```ini
-[UKI]
-Splash=/usr/share/systemd/bootctl/splash-arch.bmp
-#Cmdline=@/etc/kernel/cmdline
-#SecureBootSigningTool=systemd-sbsign
-#SecureBootPrivateKey=/etc/kernel/secure-boot/db.key
-#SecureBootCertificate=/etc/kernel/secure-boot/db.crt
+El build de release desde un tarball (`xtask dist`) y el build en chroot limpio
+siguen pendientes. La receta actual es funcional para desarrollo y CI local.
+
+### 2.3 Instalación y scriptlets
+
+- xpm omite los scriptlets de `kavrion-kernel*` y ejecuta la acción
+  `kernel-sync` declarada en la política.
+- `kavrion-kernel.install` es un fallback para `pacman`/`makepkg`; llama a
+  `kavrion-kernel-sync`, que ejecuta `x kernel sync` si existe y no falla si
+  `x` aún no está instalado.
+- `kavrion-kernel-sync` nunca llama a `mkinitcpio` ni `depmod`.
+
+## 3. Paquete `kavrion-kernel-policy`
+
+Paquete de datos `arch=(any)`, sin dependencias duras ni scriptlets.
+
+```text
+/usr/share/kavrion/kernel-policy/policy.toml
+/usr/lib/kavrion/kernel-policy/schema.txt
+/usr/lib/kavrion/kernel-policy/README
 ```
 
-No está instalada por el `PKGBUILD`, no se referencia desde `kernel.preset` y
-las opciones de cmdline/firma están comentadas. Es material de partida para F3.
+### 3.1 Esquema
 
-### Firma
+`schema = 1`. El fichero define:
 
-`sb-sign.sh` es un helper manual, no un hook:
+- `[defaults]`: perfil por defecto (`kavrion`) y `require_policy`.
+- `[kernel]`: proveedor (`kavrion-kernel`) y `provides`/`conflicts` esperados.
+- `[profiles.kavrion]` y `[profiles.arch-compat]`: repos Arch, módulos, DKMS,
+  firmware, api-headers y headers.
+- `[[rules]]`: `block`, `protect`, `warn`, `require`, `map`, `deny`, con
+  `packages`, `patterns`, `exceptions`, `provides`, `depends`, `repos`,
+  `profiles` y `provider`.
+- `[hooks]`: `deny_targets`, `deny_commands`, `skip_scriptlets`.
+- `[[actions]]`: acciones integradas de xpm (`kernel-sync`, `policy-reload`,
+  `module-index`, `boot-sync`); `package` acepta exacto o glob
+  (`kavrion-module-*`).
+- `[[modules]]`: reglas de firma/clave para KMA.
 
-```bash
-./sb-sign.sh <image.efi>
-```
+Precedencia: `deny` > `block` > `protect` > `require` > `map` > `warn` >
+`allow`. `--force` exime `block`/`protect`/`warn`, nunca `deny` ni las firmas.
 
-- Variables: `KERNEL_SB_KEY` y `KERNEL_SB_CERT`.
-- Valores por defecto: `/etc/kernel/secure-boot/db.key` y `.crt`.
-- Comprueba que existen imagen, clave y certificado.
-- Si `sbverify --cert` ya valida, no vuelve a firmar.
-- Si no, ejecuta `sbsign --key ... --cert ... --output "$image" "$image"`.
+### 3.2 Perfiles
 
-No hay post-hook de mkinitcpio que firme cada imagen generada ni instalación de
-claves desde el paquete. En Secure Boot, el `.cmdline` embebido en la UKI manda;
-por eso la configuración de cmdline debe hacerse antes de firmar.
+- `kavrion` (predeterminado): sin repos Arch; solo `[x]`/Kavrion.
+- `arch-compat`: repos Arch habilitados; `kavrion-kernel` sigue cubriendo
+  `linux`; los kernels Arch siguen bloqueados.
 
-## 5.5 Integración con xpm y política de kernels (2026-12-11)
+El perfil activo se lee de `/etc/kavrion/profile`; el instalador lo escribe y
+`xpm profile` lo cambia de forma atómica. Si falta, se usa `kavrion`.
 
-- xpm es el gestor oficial y consumirá repos Arch/pacman en formato ALPM,
-  además del repo `[x]`.
-- Paquete objetivo: `kavrion-kernel`, con `provides=('linux')` y
-  `conflicts`/`replaces` contra `linux`, `linux-lts`, `linux-zen`,
-  `linux-hardened` y variantes. Controla UKI, generaciones y rollback.
-- Paquete de política: `kavrion-kernel-policy`, instalable por xpm, con
-  kernels bloqueados, paquetes protegidos y hooks permitidos/prohibidos.
-- xpm bloquea `linux`/`linux-lts`/etc. salvo `--force`.
-- Perfil por defecto `kavrion`; `arch-compat` opcional para repos Arch.
-- “Sin Linux” = sin kernel Linux. `linux-api-headers`, `linux-firmware` y
-  `linux-headers`/DKMS son piezas modulares opcionales.
-- Modularización: compilación opcional y ABI propia de módulos cargables en
-  caliente; los módulos binarios de Linux/Arch no son compatibles.
-- El `PKGBUILD` actual es un esqueleto con nombres antiguos; el renombrado y la
-  política se implementan en el workstream de integración Arch.
+### 3.3 Validación
 
-## 6. Repositorio `[x]` (objetivo, no implementado)
+`tests/check-policy.py` comprueba schema, perfiles, acciones, globs, reglas y
+el sha256 de `policy.toml` fijado en `policy/PKGBUILD`. `tests/run.sh` añade
+sintaxis Bash, `makepkg --printsrcinfo` y guardas de layout
+(`/usr/lib/modules`, `mkinitcpio`, `depmod`).
 
-Diseño previsto, sin automatización en este repo:
+## 4. KBI, generaciones y Secure Boot
 
-- `kernel` se publica firmado en `[x]` (`SigLevel = Required`).
+- `kernel.preset` y `uki.conf` quedan como referencia del modelo mkinitcpio
+  anterior; el flujo actual es `x kernel sync` (KBI).
+- `x kernel sync` añade al PE la sección `.kavrion` (nombre lógico
+  `.kavrion.initrd`, truncado a 8 bytes) con `initramfs.cpio`, calcula la VMA
+  tras `SizeOfImage` y deja el KBI en
+  `/boot/EFI/Linux/kavrion-<version>.efi`; también mantiene el initramfs de
+  fallback en la ESP.
+- Cada transacción que cambie el kernel crea una generación con versión, KBI,
+  cmdline, ABI de módulos, política aplicada y fecha.
+- `x gen rollback` selecciona la generación anterior; si existe una entrada
+  Linux, puede volver a ella.
+- `sb-sign.sh` firma una imagen de forma manual; no hay post-hook de firma ni
+  instalación de claves. Secure Boot firma el KBI completo.
+
+## 5. Integración con xpm
+
+- xpm es el gestor oficial; no se adopta pacman como backend.
+- xpm lee ALPM (`core.db`, `extra.db`, paquetes y firmas) y el repo `[x]`.
+- La política se aplica antes de resolver (peticiones explícitas), después del
+  plan (candidatos) y en commit (hooks/scriptlets/acciones).
+- xpm filtra los candidatos bloqueados antes del resolvedor para que `linux`
+  no desplace a `kavrion-kernel` por nombre; el proveedor sigue disponible vía
+  `provides`.
+- Un paquete Arch con `depends=('linux')` se resuelve con `kavrion-kernel`.
+- `xpm -S linux` falla con un mensaje claro; `--force` lo permite y lo
+  registra.
+
+## 6. Repositorio `[x]` y release
+
+Diseño previsto, sin automatización todavía:
+
+- `kavrion-kernel` y `kavrion-kernel-policy` firmados en `[x]`.
 - Versión de paquete independiente de la versión de kernel.
-- Artefactos: paquete, headers, SBOM, `SHA256SUMS` y firma.
+- Artefactos: paquete, headers KMA, SBOM, `SHA256SUMS` y firma.
 - Claves de firma separadas de las de X Linux; rotación documentada.
-
-Hoy no existen scripts de publicación, SBOM ni firmas de release en este repo.
 
 ## 7. Versionado
 
 | Artefacto | Esquema |
 |---|---|
 | kernel/ABI (`kernel`) | 0.x semver |
-| paquete (`kernel`) | `<kernel>-<pkgrel>` |
+| paquete (`kavrion-kernel`) | `<kernel>-<pkgrel>` |
+| política (`kavrion-kernel-policy`) | entero + pkgrel |
 | boot protocol | `BOOT_VERSION` |
-| directorio de módulos | `${pkgver}-kernel` (hoy `0.1.0-kernel`) |
+| ABI de módulos | `KMA <major>.<minor>` |
+| directorio del kernel | `${pkgver}-kavrion` |
 
-Un cambio incompatible de ABI sube `kernel-abi`; nunca se cambia un struct o
-número existente. `pkgver` y `pkgrel` del `PKGBUILD` deben coincidir con el
-directorio de módulos y con `ALL_kver` del preset.
+Un cambio incompatible de la ABI de módulos sube `abi_major`; nunca se cambia
+un struct o número existente. `pkgver` y `pkgrel` del `PKGBUILD` deben coincidir
+con el directorio del kernel y con la metadata que consume `x`.
 
 ## 8. Integración con X (diseño)
 
 - Entrada de boot por generación; `x-rescue` intacto.
-- Rollback: `x gen rollback` debe volver a Linux.
-- La ISO incluye `kernel` y Linux; el menú elige.
-- `xpm`/`pacman` instalan el paquete; `x update` conserva rollback.
+- Rollback: `x gen rollback` debe volver a Linux si existe esa entrada.
+- La ISO incluye Kavrion kernel y Linux; el menú elige.
+- `xpm` instala el paquete; `x update` conserva rollback.
 
 Nada de esto está cableado en este repo; son requisitos de integración.
 
@@ -186,26 +187,31 @@ Nada de esto está cableado en este repo; son requisitos de integración.
 
 ### 9.1 Hoy
 
-- No hay tests automatizados en este repo.
-- Comprobación sintáctica posible: `bash -n PKGBUILD sb-sign.sh`.
-- `cargo test --workspace` (host), el smoke de QEMU/OVMF y
-  `cargo xtask screenshot` validan el kernel/artefacto, no el paquete.
-- `makepkg` no es una prueba válida porque el `PKGBUILD` no instala el kernel.
+- `bash tests/run.sh`: sintaxis, esquema, sha256, metadatos y guardas.
+- `makepkg -f --nodeps` de ambos paquetes (kernel desde el workspace).
+- `pacman -Qip`/`bsdtar` para verificar metadatos y contenido.
+- Instalación real con xpm en un root temporal:
+  `kavrion-kernel` (sin hooks), `arch-needs-linux` (dependencia `linux`
+  cubierta por el proveedor) e `iana-etc` real de Arch.
+- `cargo test --workspace`, smokes de QEMU y `cargo xtask screenshot` validan
+  el kernel/artefacto, no el paquete.
 
-### 9.2 Empaquetado (F3, futuro)
+### 9.2 Pendiente
 
-- `makepkg` en limpio (chroot/CI).
-- `makepkg --printsrcinfo` para validar metadatos.
-- Instalación en QEMU/OVMF y `mkinitcpio -P`.
+- `makepkg` en chroot limpio/CI y `xtask dist`.
+- Instalación en QEMU/OVMF con `x kernel sync` y KBI (arranque real verificado).
 - Boot con y sin Secure Boot.
-- Rollback a la generación anterior.
-- `pacman -Qkk kernel`.
+- Rollback de generación y vuelta a Linux.
+- `xpm -Qkk kavrion-kernel` y auditoría de hooks.
+- Suite de política con DBs Arch reales en CI (hoy validada en local con
+  `core.db`/`extra.db` del mirror).
 
 ## 10. Próximos pasos
 
-1. Cablear `source=()` y `build()` con el PE de `cargo xtask uefi`.
-2. Instalar `vmlinuz`, módulos y headers; validar `mkinitcpio`.
-3. Añadir `kernel.install`/hook de pacman y post-hook de firma.
-4. Cablear `uki.conf` y la generación de UKI en el preset.
-5. Artefactos firmados, SBOM y publicación en `[x]`.
+1. Cablear `xtask dist` y un `source=()` reproducible para release.
+2. Implementar `x kernel sync`/KBI y la generación de arranque.
+3. Integrar la política en xpm (parser, plan, hooks y acciones) y mergear el
+   prototipo validado.
+4. Añadir la suite de política a CI con un mirror local.
+5. Firmar paquetes y publicar en `[x]` con SBOM.
 6. Prueba e2e de instalación y rollback.

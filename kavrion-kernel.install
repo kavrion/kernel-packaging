@@ -1,0 +1,23 @@
+# Kavrion kernel install hook.
+#
+# xpm skips this scriptlet and runs the `kernel-sync` action from
+# kavrion-kernel-policy instead. The functions here are a fallback for
+# pacman/makepkg users and never call mkinitcpio or depmod.
+
+_sync_kernel() {
+  if [ -x /usr/lib/kavrion/kernel/kavrion-kernel-sync ]; then
+    /usr/lib/kavrion/kernel/kavrion-kernel-sync || true
+  fi
+}
+
+post_install() {
+  _sync_kernel
+}
+
+post_upgrade() {
+  _sync_kernel
+}
+
+pre_remove() {
+  echo "kavrion-kernel: keeping the current boot generation; run x gen prune"
+}

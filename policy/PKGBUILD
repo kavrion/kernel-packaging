@@ -1,0 +1,41 @@
+# Maintainer: Kavrion - X - Xscriptor <x@xscriptor.com>
+# Data-only package: xpm reads and validates policy.toml. This package does
+# not ship executable code and must not run scriptlets in the package manager.
+
+pkgname=kavrion-kernel-policy
+pkgver=1
+pkgrel=1
+pkgdesc='Kavrion kernel install policy and profiles (data only)'
+arch=(any)
+url='https://github.com/kavrion/kernel-packaging'
+license=('GPL-3.0-or-later' 'LicenseRef-Kavrion-Commercial')
+depends=()
+optdepends=(
+  'kavrion-kernel: kernel provider covered by this policy'
+  'xpm: package manager that enforces the policy'
+)
+provides=('kavrion-kernel-policy-data')
+conflicts=()
+replaces=()
+options=(!strip !debug)
+source=('policy.toml')
+sha256sums=('6aa24b35d2ac297ece42b22ae5bc38aea0fe92fec86edf0dc2aa1649c6cf6331')
+
+package() {
+  install -Dm644 "$srcdir/policy.toml" \
+    "$pkgdir/usr/share/kavrion/kernel-policy/policy.toml"
+  install -d "$pkgdir/usr/lib/kavrion/kernel-policy"
+  printf 'schema=1\npolicy=policy.toml\n' \
+    > "$pkgdir/usr/lib/kavrion/kernel-policy/schema.txt"
+  printf '%s\n' \
+    'Kavrion kernel policy (data only).' \
+    '' \
+    'xpm reads /usr/share/kavrion/kernel-policy/policy.toml, applies' \
+    '/etc/kavrion/kernel-policy.d/*.toml overrides and selects the profile' \
+    'from /etc/kavrion/profile (kavrion or arch-compat).' \
+    '' \
+    'The package does not execute code. See docs/25 in the internal docs.' \
+    > "$pkgdir/usr/lib/kavrion/kernel-policy/README"
+  chmod 644 "$pkgdir/usr/lib/kavrion/kernel-policy/README" \
+    "$pkgdir/usr/lib/kavrion/kernel-policy/schema.txt"
+}
