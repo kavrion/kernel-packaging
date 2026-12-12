@@ -22,14 +22,22 @@ contiene código de kernel.
   `x kernel sync` (KBI).
 - [`../sb-sign.sh`](../sb-sign.sh) firma manualmente; no hay hook automático.
 - `x kernel sync`/xgen construyen y archivan el KBI; arranque real verificado
-  en QEMU/OVMF con initramfs embebido. Pendiente build reproducible de release
-  (`xtask dist`), SBOM, publicación firmada y e2e de instalación.
+  en QEMU/OVMF con initramfs embebido.
+- `cargo xtask dist` genera el tarball fuente reproducible
+  (`kavrion-kernel-src-<pkgver>.tar.zst`, `SHA256SUMS`, `README`) y
+  `--with-kbi` añade el PE y el initramfs. Pendiente `source=()` en el
+  `PKGBUILD`, chroot limpio, SBOM, publicación firmada y e2e de instalación.
 
 ## Inventario
 
 | Documento o fichero | Propósito | Contenido y secciones clave | Cuándo abrirlo |
 |---|---|---|---|
-| [`../README.md`](../README.md) | Vista rápida | Estado, paquetes, build, instalación con xpm y licencia | Primera lectura |
+| [`../README.md`](../README.md) | Índice del repositorio | Enlaces a las páginas de `docs/` | Primera lectura |
+| [`proposito-y-estado.md`](proposito-y-estado.md) | Propósito y estado | Alcance del repo, estado de paquetes y workspace | Primera lectura |
+| [`paquetes.md`](paquetes.md) | Paquetes | Metadatos, contenido instalado y política | Para cambiar un paquete |
+| [`build-e-instalacion.md`](build-e-instalacion.md) | Build e instalación | `makepkg`, tarball de `xtask dist`, `tests/run.sh` e instalación con xpm | Para construir o instalar |
+| [`kbi-y-secure-boot.md`](kbi-y-secure-boot.md) | Arranque | KBI, generaciones, fallback del initramfs y firma | Para preparar o firmar el arranque |
+| [`licencia.md`](licencia.md) | Licencia | Doble licencia y archivos | Distribución |
 | [`../PKGBUILD`](../PKGBUILD) | Receta de `kavrion-kernel` | Metadatos, `provides=('linux')`, `build()`, `package()` | Para cambiar el paquete del kernel |
 | [`../kavrion-kernel.install`](../kavrion-kernel.install) | Fallback de instalación | Sin `mkinitcpio`/`depmod`; llama al sync | Para usar con pacman/makepkg |
 | [`../kavrion-kernel-sync`](../kavrion-kernel-sync) | Sync con `x kernel sync` | Idempotente; no falla si `x` falta | Para KBI/generaciones |
@@ -73,8 +81,9 @@ arranque/KBI pertenecen al workstream de F5 y se describen en `tecnica.md`
 
 ## Límites y próximos pasos
 
-1. Cablear `xtask dist` y un `source=()` reproducible para release.
-2. Implementar `x kernel sync`/KBI y la generación de arranque.
+1. Cablear un `source=()` reproducible en el `PKGBUILD` que consuma el tarball
+   de `xtask dist` y validarlo en chroot limpio.
+2. Validar `x kernel sync`/KBI y la generación de arranque en hardware real.
 3. Integrar la política en xpm (prototipo validado; ver `kernel-meta`).
 4. Añadir la suite de política a CI con un mirror local.
 5. Firmar paquetes y publicar en `[x]` con SBOM.
@@ -95,8 +104,8 @@ arranque/KBI pertenecen al workstream de F5 y se describen en `tecnica.md`
 
 ## Cómo mantener este índice
 
-1. Al cambiar el `PKGBUILD` o la política, actualiza README raíz, `tecnica.md`
-   y este documento en el mismo cambio.
+1. Al cambiar el `PKGBUILD` o la política, actualiza las páginas afectadas
+   (`paquetes.md`, `build-e-instalacion.md`), `tecnica.md` y este documento.
 2. Mantén alineados `pkgver`, el directorio `/usr/lib/kavrion/kernel/<ver>` y
    la metadata que consume `x`.
 3. No guardes claves, certificados privados, paquetes, SBOM ni checksums

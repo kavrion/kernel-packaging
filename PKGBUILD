@@ -59,8 +59,9 @@ sha256sums=(
 )
 
 # Development build path: use a prebuilt kernel.efi from $startdir or build
-# the UEFI artifact from the local workspace. Release builds will use a
-# source tarball produced by `xtask dist` (not wired yet).
+# the UEFI artifact from the local workspace. `cargo xtask dist` produces the
+# reproducible release tarball; wiring it into source=() is still pending, so
+# release builds also use the extracted workspace.
 build() {
   if [[ -f "$startdir/kernel.efi" && -f "$startdir/initramfs.cpio" ]]; then
     cp "$startdir/kernel.efi" "$startdir/initramfs.cpio" "$srcdir/"

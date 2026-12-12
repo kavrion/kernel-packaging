@@ -1,8 +1,9 @@
 # kernel-packaging — documentación técnica
 
-**Versión:** 0.4 · **Estado:** `kavrion-kernel` y `kavrion-kernel-policy`
-empaquetables en local; build reproducible de release pendiente; KBI probado
-en QEMU/OVMF.
+**Versión:** 0.5 · **Estado:** `kavrion-kernel` y `kavrion-kernel-policy`
+empaquetables en local; tarball de release reproducible con `xtask dist`;
+`PKGBUILD` sin `source=()` y build en chroot limpio pendientes; KBI probado en
+QEMU/OVMF.
 
 ## 1. Propósito
 
@@ -63,8 +64,13 @@ ruta y `depmod` no encuentra un árbol Linux falso.
    `cargo xtask image --release --offline` y copia
    `esp/EFI/BOOT/BOOTX64.EFI` e `esp/EFI/BOOT/initramfs.cpio`.
 
-El build de release desde un tarball (`xtask dist`) y el build en chroot limpio
-siguen pendientes. La receta actual es funcional para desarrollo y CI local.
+`cargo xtask dist` genera el tarball fuente reproducible
+`kavrion-kernel-src-<pkgver>.tar.zst` (o `.tar.gz`) con `SHA256SUMS` y `README`;
+`--with-kbi` añade `kbi/kernel.efi` e `kbi/initramfs.cpio`. Desde un checkout
+limpio extraído del tarball: `cargo xtask image --release --offline` y
+`makepkg`. El `PKGBUILD` todavía no declara el tarball en `source=()` ni se ha
+validado en un chroot limpio; la receta actual es funcional para desarrollo y
+CI local.
 
 ### 2.3 Instalación y scriptlets
 
@@ -156,7 +162,9 @@ Diseño previsto, sin automatización todavía:
 
 - `kavrion-kernel` y `kavrion-kernel-policy` firmados en `[x]`.
 - Versión de paquete independiente de la versión de kernel.
-- Artefactos: paquete, headers KMA, SBOM, `SHA256SUMS` y firma.
+- Artefactos: paquete, headers KMA, SBOM, `SHA256SUMS` y firma. El tarball
+  fuente (`xtask dist`) ya se genera y verifica con `sha256sum`; falta firmarlo
+  y publicarlo.
 - Claves de firma separadas de las de X Linux; rotación documentada.
 
 ## 7. Versionado
@@ -198,7 +206,7 @@ Nada de esto está cableado en este repo; son requisitos de integración.
 
 ### 9.2 Pendiente
 
-- `makepkg` en chroot limpio/CI y `xtask dist`.
+- `makepkg` en chroot limpio/CI y `source=()` desde el tarball de `xtask dist`.
 - Instalación en QEMU/OVMF con `x kernel sync` y KBI (arranque real verificado).
 - Boot con y sin Secure Boot.
 - Rollback de generación y vuelta a Linux.
@@ -208,8 +216,9 @@ Nada de esto está cableado en este repo; son requisitos de integración.
 
 ## 10. Próximos pasos
 
-1. Cablear `xtask dist` y un `source=()` reproducible para release.
-2. Implementar `x kernel sync`/KBI y la generación de arranque.
+1. Cablear un `source=()` reproducible en el `PKGBUILD` que consuma el tarball
+   de `xtask dist` y validarlo en chroot limpio.
+2. Validar `x kernel sync`/KBI y la generación de arranque en hardware real.
 3. Integrar la política en xpm (parser, plan, hooks y acciones) y mergear el
    prototipo validado.
 4. Añadir la suite de política a CI con un mirror local.
