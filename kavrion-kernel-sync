@@ -1,0 +1,16 @@
+#!/bin/sh
+# Sync the installed Kavrion kernel with the UKI/generation tooling.
+# Safe to run when `x` is not installed yet; it never calls mkinitcpio/depmod.
+set -eu
+
+if ! command -v x >/dev/null 2>&1; then
+  echo "kavrion-kernel: x not found; skipped UKI/generation sync" >&2
+  exit 0
+fi
+
+if x kernel sync; then
+  exit 0
+fi
+
+echo "kavrion-kernel: x kernel sync failed; previous generation is intact" >&2
+exit 1

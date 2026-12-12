@@ -1,0 +1,144 @@
+schema = 1
+name = "kavrion-kernel-policy"
+version = "1"
+
+[defaults]
+profile = "kavrion"
+require_policy = true
+
+[kernel]
+provider = "kavrion-kernel"
+provider_provides = ["linux"]
+provider_conflicts = [
+  "linux",
+  "linux-lts",
+  "linux-zen",
+  "linux-hardened",
+  "linux-rt",
+  "linux-rt-lts",
+]
+
+[profiles.kavrion]
+arch_repositories = false
+kernel_provider = "kavrion-kernel"
+modules = "signed"
+dkms = "warn"
+linux_firmware = "optional"
+linux_api_headers = "optional"
+linux_headers = "deny"
+
+[profiles.arch-compat]
+arch_repositories = true
+kernel_provider = "kavrion-kernel"
+modules = "signed"
+dkms = "warn"
+linux_firmware = "optional"
+linux_api_headers = "optional"
+linux_headers = "deny-unless-forced"
+
+[[rules]]
+id = "block-arch-kernels"
+action = "block"
+reason = "Kavrion uses kavrion-kernel; install Arch kernels only with --force"
+packages = [
+  "linux",
+  "linux-headers",
+  "linux-tools",
+  "linux-lts",
+  "linux-zen",
+  "linux-hardened",
+  "linux-rt",
+  "linux-rt-lts",
+  "linux-mainline",
+  "linux-next",
+  "linux-git",
+  "linux-ck",
+]
+patterns = [
+  "linux-*",
+  "linux[0-9]*",
+]
+exceptions = [
+  "linux-api-headers",
+  "linux-atm",
+  "linux-firmware",
+  "linux-firmware-*",
+  "linux-wifi-hotspot",
+  "linuxdoc-tools",
+]
+
+[[rules]]
+id = "protect-kavrion-core"
+action = "protect"
+reason = "Kavrion core packages cannot be removed without --force"
+packages = [
+  "kavrion-kernel",
+  "kavrion-kernel-policy",
+  "kavrion-kernel-headers",
+]
+
+[[rules]]
+id = "warn-dkms"
+action = "warn"
+reason = "DKMS builds Linux modules; Kavrion uses KMA modules"
+packages = ["dkms"]
+patterns = ["*-dkms"]
+
+[[rules]]
+id = "warn-linux-headers-dependency"
+action = "warn"
+reason = "linux-headers does not provide a Kavrion module build tree"
+depends = ["linux-headers"]
+
+[[rules]]
+id = "require-kernel-provider"
+action = "require"
+reason = "This package set needs a kernel provider"
+depends = ["linux"]
+provider = "kavrion-kernel"
+
+[hooks]
+deny_targets = [
+  "linux",
+  "linux-lts",
+  "linux-zen",
+  "linux-hardened",
+  "linux-rt",
+  "linux-rt-lts",
+]
+deny_commands = [
+  "/usr/bin/mkinitcpio",
+  "/usr/bin/depmod",
+  "/usr/bin/pacman",
+]
+skip_scriptlets = [
+  "kavrion-kernel",
+  "kavrion-kernel-policy",
+  "kavrion-kernel-headers",
+  "kavrion-module-*",
+]
+
+[[actions]]
+package = "kavrion-kernel"
+action = "kernel-sync"
+operations = ["install", "upgrade", "remove"]
+
+[[actions]]
+package = "kavrion-kernel-policy"
+action = "policy-reload"
+operations = ["install", "upgrade", "remove"]
+
+[[actions]]
+package = "kavrion-module-*"
+action = "module-index"
+operations = ["install", "upgrade", "remove"]
+
+[[modules]]
+id = "kavrion"
+action = "allow"
+signature = "required"
+
+[[modules]]
+id = "dev-unsigned"
+action = "deny"
+reason = "Unsigned modules are only allowed in development kernels"

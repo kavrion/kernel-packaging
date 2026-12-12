@@ -1,117 +1,93 @@
 # kernel-packaging — documentación
 
-Esta carpeta documenta el empaquetado Arch del kernel: receta `PKGBUILD`,
-preset de mkinitcpio, plantilla de UKI, firma Secure Boot y el objetivo de
-publicación en `[x]`. Este repositorio **no es un crate**: no tiene
-`Cargo.toml`, no se compila con `cargo` y no contiene código de kernel.
-
-El estado actual es un esqueleto. El artefacto de arranque F0.1 se produce fuera
-de este repo con el `xtask` del workspace; el paquete Arch instalable es
-todavía un objetivo de F3. No ejecutes `makepkg` esperando un kernel funcional:
-`build()` no compila y `_package` no instala `vmlinuz` ni módulos.
+Esta carpeta documenta el empaquetado Arch/Kavrion del kernel: receta
+`kavrion-kernel`, política `kavrion-kernel-policy`, plantillas de arranque,
+firma Secure Boot y el objetivo de publicación en `[x]`. Este repositorio
+**no es un crate**: no tiene `Cargo.toml`, no se compila con `cargo` y no
+contiene código de kernel.
 
 ## Estado actual
 
-- [`../PKGBUILD`](../PKGBUILD) es válido como Bash pero **no funcional**:
-  `source=()` y `sha256sums=()` están vacíos, `build()` solo imprime un aviso,
-  `_package` crea el directorio de módulos y escribe `pkgbase`, y
-  `_package-headers` crea directorios y el symlink `/usr/src/kernel`, pero no
-  instala headers.
-- [`../kernel.preset`](../kernel.preset) es una plantilla para
-  `/etc/mkinitcpio.d/`. `ALL_kver` apunta a
-  `/usr/lib/modules/0.1.0-kernel/vmlinuz`, que el paquete aún no instala; solo
-  define el preset `default` y `default_uki` está comentado.
-- [`../uki.conf`](../uki.conf) es una plantilla `[UKI]`; no está instalada por
-  el `PKGBUILD` ni referenciada por el preset, y las opciones de cmdline y
-  firma están comentadas.
-- [`../sb-sign.sh`](../sb-sign.sh) firma manualmente una imagen con
-  `sbsign`/`sbverify`; no hay post-hook de mkinitcpio ni de pacman que lo
-  invoque.
-- No hay hook de pacman, `kernel.install`, SBOM, publicación ni tests
-  automatizados.
-- El artefacto F0.1 (`kernel-uefi.efi` y la ESP de staging) lo produce
-  [`kernel-tools`](../../kernel-tools/docs/README.md) desde la raíz del
-  workspace, no `makepkg`.
+- [`../PKGBUILD`](../PKGBUILD) empaqueta `kavrion-kernel` desde el artefacto
+  UEFI de `cargo xtask uefi --release` o desde un `kernel.efi` local.
+- El paquete provee `linux`, conflictúa/reemplaza kernels Arch y instala en
+  `/usr/lib/kavrion/kernel/`; **no** instala un `vmlinuz` Linux, no usa
+  `/usr/lib/modules/<uname -r>/` y no ejecuta `mkinitcpio`/`depmod`.
+- [`../policy/PKGBUILD`](../policy/PKGBUILD) empaqueta
+  `kavrion-kernel-policy` (datos TOML, sin código).
+- [`../tests/run.sh`](../tests/run.sh) valida sintaxis, esquema, sha256,
+  metadatos y guardas de layout.
+- [`../kernel.preset`](../kernel.preset) y [`../uki.conf`](../uki.conf) quedan
+  como referencia del modelo mkinitcpio anterior; el flujo actual es
+  `x kernel sync` (KBI).
+- [`../sb-sign.sh`](../sb-sign.sh) firma manualmente; no hay hook automático.
+- `x kernel sync`/xgen construyen y archivan el KBI; arranque real verificado
+  en QEMU/OVMF con initramfs embebido.
+- `cargo xtask dist` genera el tarball fuente reproducible
+  (`kavrion-kernel-src-<pkgver>.tar.zst`, `SHA256SUMS`, `README`) y
+  `--with-kbi` añade el PE y el initramfs. Pendiente `source=()` en el
+  `PKGBUILD`, chroot limpio, SBOM, publicación firmada y e2e de instalación.
 
-## Inventario de documentos y ficheros
+## Inventario
 
 | Documento o fichero | Propósito | Contenido y secciones clave | Cuándo abrirlo |
 |---|---|---|---|
-| [`../README.md`](../README.md) | Vista rápida | Estado, contrato con Arch, build F0.1 y firma manual | Primera lectura |
-| [`../PKGBUILD`](../PKGBUILD) | Receta Arch | Metadatos, dependencias, `prepare`, `build`, `_package` y `_package-headers` | Para cablear el paquete |
-| [`../kernel.preset`](../kernel.preset) | Preset de mkinitcpio | `ALL_config`, `ALL_kver`, `PRESETS`, `default_image` y `default_options` | Para generar la initramfs |
-| [`../uki.conf`](../uki.conf) | Plantilla de UKI | Splash activo; cmdline y firma comentados | Para preparar arranque unificado |
-| [`../sb-sign.sh`](../sb-sign.sh) | Firma Secure Boot manual | `KERNEL_SB_KEY`, `KERNEL_SB_CERT`, `sbverify` y `sbsign` | Para firmar una imagen a mano |
-| [`../rust-toolchain.toml`](../rust-toolchain.toml) | Pin de toolchain del workspace | Canal 1.100.0 y targets | Solo como referencia; `makepkg` no lo usa |
-| [`tecnica.md`](tecnica.md) | Diseño detallado | Paquete, ruta de build, mkinitcpio, UKI, Secure Boot, `[x]`, versionado, integración con X y testing | Para entender o cambiar el empaquetado |
-| [`estructura.md`](estructura.md) | Organización y flujos | Árbol, responsabilidad de cada fichero, flujo previsto, dónde añadir presets/hooks/UKI y límites | Antes de añadir una pieza nueva |
-| [`../LICENSE`](../LICENSE) y [`../NOTICE`](../NOTICE) | Licencia y atribución | doble licencia GPL-3.0-or-later/comercial y copyright | Distribución |
+| [`../README.md`](../README.md) | Índice del repositorio | Enlaces a las páginas de `docs/` | Primera lectura |
+| [`proposito-y-estado.md`](proposito-y-estado.md) | Propósito y estado | Alcance del repo, estado de paquetes y workspace | Primera lectura |
+| [`paquetes.md`](paquetes.md) | Paquetes | Metadatos, contenido instalado y política | Para cambiar un paquete |
+| [`build-e-instalacion.md`](build-e-instalacion.md) | Build e instalación | `makepkg`, tarball de `xtask dist`, `tests/run.sh` e instalación con xpm | Para construir o instalar |
+| [`kbi-y-secure-boot.md`](kbi-y-secure-boot.md) | Arranque | KBI, generaciones, fallback del initramfs y firma | Para preparar o firmar el arranque |
+| [`licencia.md`](licencia.md) | Licencia | Doble licencia y archivos | Distribución |
+| [`../PKGBUILD`](../PKGBUILD) | Receta de `kavrion-kernel` | Metadatos, `provides=('linux')`, `build()`, `package()` | Para cambiar el paquete del kernel |
+| [`../kavrion-kernel.install`](../kavrion-kernel.install) | Fallback de instalación | Sin `mkinitcpio`/`depmod`; llama al sync | Para usar con pacman/makepkg |
+| [`../kavrion-kernel-sync`](../kavrion-kernel-sync) | Sync con `x kernel sync` | Idempotente; no falla si `x` falta | Para KBI/generaciones |
+| [`../policy/PKGBUILD`](../policy/PKGBUILD) | Receta de la política | Paquete de datos, sha256, schema | Para actualizar la política |
+| [`../policy/policy.toml`](../policy/policy.toml) | Política | Perfiles, reglas, hooks, acciones y módulos | Para cambiar bloqueos/perfiles |
+| [`../tests/run.sh`](../tests/run.sh) | Pruebas locales | Sintaxis, esquema, shasum, `--printsrcinfo`, guardas | Antes de tocar el empaquetado |
+| [`../tests/check-policy.py`](../tests/check-policy.py) | Validador TOML | Schema, acciones, globs, perfiles y sha256 | Al editar la política |
+| [`../kernel.preset`](../kernel.preset) | Legado mkinitcpio | `ALL_kver`, `PRESETS`, `default_image` | Solo como referencia histórica |
+| [`../uki.conf`](../uki.conf) | Plantilla UKI legada | Splash; cmdline y firma comentados | Solo referencia histórica |
+| [`../sb-sign.sh`](../sb-sign.sh) | Firma manual | `KERNEL_SB_KEY`, `KERNEL_SB_CERT`, `sbsign` | Para firmar una imagen a mano |
+| [`tecnica.md`](tecnica.md) | Diseño detallado | Paquete, política, KBI, `[x]`, versionado y testing | Para entender o cambiar el empaquetado |
+| [`estructura.md`](estructura.md) | Organización y flujos | Árbol, responsabilidades y dónde añadir piezas | Antes de añadir una pieza nueva |
+| [`../LICENSE`](../LICENSE) y [`../NOTICE`](../NOTICE) | Licencia y atribución | GPL-3.0-or-later/comercial y copyright | Distribución |
 
 ## Mapa por tarea
 
-| Necesito... | Documento y sección | Fichero o pieza | Estado o verificación |
+| Necesito... | Documento y sección | Fichero o pieza | Estado |
 |---|---|---|---|
-| Entender metadatos, dependencias y nombres de paquete | `tecnica.md` §2; `README.md` raíz | [`../PKGBUILD`](../PKGBUILD) | `pkgbase=kernel`; `pkgname=(kernel kernel-headers)`; `depends=(coreutils initramfs kmod)` |
-| Cablear la compilación y la instalación del kernel | `tecnica.md` §3 y §3.1 | `build()`, `_package()` | Pendiente: falta `source`, `vmlinuz`, módulos y headers |
-| Generar la initramfs con mkinitcpio | `tecnica.md` §4 | [`../kernel.preset`](../kernel.preset) | Plantilla; `ALL_kver` apunta a un `vmlinuz` que aún no existe |
-| Preparar una UKI | `tecnica.md` §5 | [`../uki.conf`](../uki.conf) | Plantilla; no cableada al preset ni instalada |
-| Firmar una imagen para Secure Boot | `tecnica.md` §5 | [`../sb-sign.sh`](../sb-sign.sh) | Manual; no hay hook automático |
-| Entender el contrato con Arch y el versionado | `tecnica.md` §2, §6 y §7 | `PKGBUILD`, `kernel.preset` | Objetivo F3; hoy no se cumple la instalación |
-| Publicar en `[x]` o preparar un release | `tecnica.md` §6 | — | No implementado; no hay SBOM, checksums ni firmas de release |
-| Validar sintaxis y metadatos | `tecnica.md` §9 | `PKGBUILD`, `sb-sign.sh` | `bash -n`; `makepkg --printsrcinfo` cuando el paquete esté cableado |
-| Probar la instalación completa | `tecnica.md` §9.2 | `PKGBUILD`, preset, UKI | Futuro: `makepkg` en chroot, QEMU/OVMF, `mkinitcpio -P`, boot con/sin Secure Boot y rollback |
-
-## Contrato con Arch (objetivo)
-
-El paquete debe comportarse como un kernel Arch de primera clase, instalable y
-reversible, sin reemplazar a `linux`:
-
-- `/usr/lib/modules/$(uname -r)/vmlinuz` y el fichero `pkgbase`.
-- Headers en `/usr/lib/modules/$(uname -r)/build` y `/usr/src/kernel`.
-- Módulos comprimidos con zstd y `depmod` ejecutado por un hook de pacman.
-- Preset en `/etc/mkinitcpio.d/kernel.preset`.
-- Dependencias `coreutils`, `initramfs` (proveedor de mkinitcpio) y `kmod`;
-  `linux-firmware` como opcional.
-- Entrada de arranque separada y convivencia con `linux`; el rollback debe
-  devolver el control a Linux.
-
-Hoy solo existe la primera parte del flujo: `cargo xtask uefi` genera el PE y
-`cargo xtask image` prepara la ESP de staging. Ese PE no es un `vmlinuz` Linux
-ni un módulo `.ko`, y el `PKGBUILD` no lo instala.
+| Entender metadatos y nombres | `tecnica.md` §2 | `PKGBUILD` | `kavrion-kernel`, `provides=('linux')` |
+| Instalar el kernel con xpm | `tecnica.md` §2 y §5 | `PKGBUILD`, política | Funcional en local |
+| Cambiar bloqueos o perfiles | `tecnica.md` §3 | `policy/policy.toml` | Funcional; validado con DBs Arch |
+| Añadir una acción de transacción | `tecnica.md` §3 y §5 | `[[actions]]` | Solo acciones conocidas por xpm |
+| Preparar KBI/generaciones | `tecnica.md` §4 | `x kernel sync` | Implementado; arranque real verificado |
+| Firmar para Secure Boot | `tecnica.md` §4 | `sb-sign.sh` | Manual |
+| Publicar en `[x]` | `tecnica.md` §6 | — | No implementado |
+| Validar el empaquetado | `tecnica.md` §9 | `tests/run.sh` | `bash tests/run.sh` |
+| Probar la instalación completa | `tecnica.md` §9.2 | paquetes, QEMU/OVMF | Pendiente e2e de instalación |
 
 ## Comprobaciones rápidas
 
 ```bash
-bash -n PKGBUILD sb-sign.sh
+bash tests/run.sh
+(cd . && makepkg -f --nodeps --noconfirm)
+(cd policy && makepkg -f --nodeps --noconfirm)
 ```
 
-No hay `cargo test` en este repo. `makepkg` no debe usarse todavía como prueba
-del paquete porque `build()` no construye nada y `_package` no instala el
-kernel. Las pruebas reales de empaquetado son F3 y están descritas en
-`tecnica.md` §9.2.
+No hay `cargo test` en este repo. El build del kernel requiere el workspace
+(`cargo xtask uefi --release`) o un `kernel.efi` local. Las pruebas e2e de
+arranque/KBI pertenecen al workstream de F5 y se describen en `tecnica.md`
+§9.2.
 
 ## Límites y próximos pasos
 
-1. Cablear `source=()` con el tarball/tag o el artefacto real y `sha256sums`.
-2. Implementar `build()` y `_package` para instalar `vmlinuz`, `pkgbase`,
-   módulos zstd y headers; validar `depmod`.
-3. Instalar y validar `kernel.preset`; decidir si se añade un preset
-   `fallback`.
-4. Añadir `kernel.install` o un hook de pacman para `mkinitcpio -P` y `depmod`.
-5. Cablear `uki.conf` en el flujo de mkinitcpio y definir el cmdline antes de
-   firmar.
-6. Añadir el post-hook de firma con `sb-sign.sh`; las claves siguen fuera del
-   repo.
-7. Producir artefactos firmados, SBOM, `SHA256SUMS` y publicar en `[x]` con
-   `SigLevel = Required`.
-8. Probar la instalación e2e en QEMU/OVMF: `makepkg` en chroot, instalación,
-   `mkinitcpio -P`, boot con y sin Secure Boot, `pacman -Qkk kernel` y rollback
-   a la generación anterior.
-
-Límites actuales: un solo `pkgbase` (`kernel`) y dos `pkgname` (`kernel`,
-`kernel-headers`); no hay flavors, hooks ni automatización de release. Las
-rutas de módulos, `ALL_kver` y `pkgver` deben coincidir cuando se cablee el
-paquete.
+1. Cablear un `source=()` reproducible en el `PKGBUILD` que consuma el tarball
+   de `xtask dist` y validarlo en chroot limpio.
+2. Validar `x kernel sync`/KBI y la generación de arranque en hardware real.
+3. Integrar la política en xpm (prototipo validado; ver `kernel-meta`).
+4. Añadir la suite de política a CI con un mirror local.
+5. Firmar paquetes y publicar en `[x]` con SBOM.
+6. Probar instalación y rollback e2e.
 
 ## Documentos relacionados
 
@@ -122,19 +98,17 @@ paquete.
 - [`kernel-boot/docs/README.md`](../../kernel-boot/docs/README.md): `BootInfo`
   y versión del protocolo de arranque.
 - [`kernel-tests/docs/README.md`](../../kernel-tests/docs/README.md): smokes de
-  arranque y matriz QEMU/OVMF que validan el artefacto, no el paquete.
-- [`kernel-tests/qemu/README.md`](../../kernel-tests/qemu/README.md):
-  requisitos de QEMU/OVMF para una futura prueba de instalación.
+  arranque y matriz QEMU/OVMF.
+- `kernel-meta/docs/24-abi-modulos-kavrion.md` y
+  `kernel-meta/docs/25-kavrion-kernel-policy.md`: diseño KMA y política.
 
 ## Cómo mantener este índice
 
-1. Al cablear una función del `PKGBUILD`, actualiza el estado de este
-   documento, el README raíz y `tecnica.md` en el mismo cambio.
-2. Al añadir un preset, hook o pieza de UKI, documenta dónde se instala y cómo
-   se prueba; no dejes plantillas sin referencia.
-3. Mantén alineados `pkgver`, el directorio `/usr/lib/modules/<ver>-kernel`,
-   `ALL_kver` y las rutas de la UKI.
-4. No guardes claves, certificados privados, paquetes, SBOM ni checksums
+1. Al cambiar el `PKGBUILD` o la política, actualiza las páginas afectadas
+   (`paquetes.md`, `build-e-instalacion.md`), `tecnica.md` y este documento.
+2. Mantén alineados `pkgver`, el directorio `/usr/lib/kavrion/kernel/<ver>` y
+   la metadata que consume `x`.
+3. No guardes claves, certificados privados, paquetes, SBOM ni checksums
    generados en el repo.
-5. Verifica que los enlaces relativos resuelven y que no se cuelan rutas
+4. Verifica que los enlaces relativos resuelven y que no se cuelan rutas
    locales absolutas ni secretos.
