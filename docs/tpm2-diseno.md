@@ -1,0 +1,172 @@
+# TPM 2.0 en Kavrion — diseño mínimo para la siguiente oleada
+
+**Estado:** nota de diseño; el kernel actual no tiene driver TPM. La parte de
+firmware/emulador en QEMU ya está verificada por `tpm-smoke.py`. Este documento
+fija qué falta exactamente, con el mínimo trabajo de kernel para TPM2
+CRB/TIS, medición y log de eventos, sin crates externos y sin `unsafe` fuera
+del TCB (`kernel-core`/`arch`).
+
+## 1. Evidencia verificada en QEMU (2026-12-15)
+
+Entorno: QEMU 11.1.3, `-machine q35 -m 2G -smp 1 -accel tcg`,
+`OVMF_CODE.4m.fd`/`OVMF_VARS.4m.fd` y `swtpm` 0.10.2 con `-tpmdev
+emulator,id=tpm0` + `-device tpm-crb,tpmdev=tpm0` (`swtpm socket --tpm2
+--flags not-need-init,startup-clear`).
+
+- El arranque de la imagen actual no regresa con el TPM adjunto: llega a
+  `kernel-uefi: start`, `kernel: boot ok`, `kernel: entering userland` y
+  `kernel> `.
+- El firmware expone la tabla ACPI `TPM2` (leída de la memoria física del
+  guest por QMP `pmemsave`, sin intervención del kernel):
+  `revision=4`, `platform_class=0` (cliente),
+  `control_address=0xfed40040`, `start_method=7` (CRB / command response
+  buffer), área de log en `0x7fed3000` con longitud mínima 65536 bytes.
+  Tablas ACPI observadas: `FACP,APIC,HPET,TPM2,MCFG,WAET,BGRT`.
+- `swtpm` registra tráfico TPM2 real de OVMF durante el arranque (en una
+  ejecución: `Startup=2`, `GetCapability=74`, `PCR_Read=32`, `PCR_Extend=31`,
+  `Shutdown=2`; los conteos varían con el arranque) y deja el estado
+  `tpm2-00.permall` no vacío (4473 bytes). Los `PCR_Extend` confirman que
+  OVMF mide el arranque a través del CRB.
+- El kernel no participa: `/sys/class` solo publica `block,input,net,tty`,
+  `/sys/class/tpm` no existe, no hay `/dev/tpm*`, el log serie no contiene
+  líneas TPM y el stub entrega `BootInfo.tpm_event_log = None`.
+
+`repos/kernel-tests/qemu/tpm-smoke.py` comprueba estos puntos y falla si el
+firmware no expone `TPM2` CRB o si no hay `PCR_Extend`. No simula soporte de
+kernel.
+
+## 2. Piezas de kernel que faltan
+
+### 2.1 Inventario ACPI `TPM2`
+
+- `kernel-drivers/src/acpi/tables.rs` (`AcpiTables`) solo reconoce
+  `FACP`/`DSDT`/`SSDT`/`DMAR`. Añadir un módulo `tpm2.rs` con la estructura de
+  la tabla `TPM2`: cabecera ACPI validada (longitud y checksum ya los valida
+  `read_table`/`TableHeader`), `platform_class`, `control_address`,
+  `start_method` y el trailer de revisión 4 (`method_parameters[12]`,
+  `minimum_log_length`, `log_area_address`).
+- Guardar `Option<Tpm2>` en `AcpiTables` y emitir una línea estable, por
+  ejemplo `kernel: acpi tpm2 rev=4 crb=0xfed40040 sm=7 log=0x... len=65536`,
+  más un tag de error si la tabla es inválida.
+- Pruebas host con tablas sintéticas (longitudes límite, dirección nula,
+  `start_method` desconocido, trailer corto) siguiendo el patrón de
+  `tables.rs` y `dmar.rs`.
+
+### 2.2 Driver TPM2 CRB (y TIS para hardware físico)
+
+Módulo nuevo en `kernel-drivers/src/tpm2/` (o `drivers/tpm2.rs` si cabe en el
+límite de tamaño), `no_std`, con separación CRB/TIS/TPM2 y tests host sobre un
+back-end de registros simulado.
+
+- **Mapeo:** el `control_address` de la tabla apunta al área de control
+  (`CRB_CTRL_REQ`, `0xfed40040` en QEMU); la cabecera CRB (`CRB_LOC_STATE`,
+  `CRB_LOC_CTRL`, `CRB_LOC_STS`, `CRB_INTF_ID`) está en `control_address -
+  0x40` y el buffer de datos empieza en `0x80` respecto a la base
+  (`0xfed40000`). Mapear la página de 4 KiB como supervisor, lectura/escritura,
+  no ejecutable y cache-disabled usando el contrato seguro de MMIO existente
+  (`MmioMapper`/`mmio_mapper.rs`, o una API equivalente en `kernel-core`). El
+  `unsafe` de acceso volatile queda en el wrapper de MMIO del TCB, con
+  `// SAFETY:`.
+- **Protocolo CRB mínimo (polling, sin IRQ):**
+  1. comprobar `CRB_LOC_STATE.tpmRegValidSts`;
+  2. pedir localidad 0 (`CRB_LOC_CTRL.requestAccess`) y esperar
+     `CRB_LOC_STS.granted`;
+  3. `CRB_CTRL_REQ = cmdReady` y esperar a que se limpie; comprobar
+     `CRB_CTRL_STS.tpmIdle == 0`;
+  4. localizar el buffer de comando/respuesta desde
+     `CRB_CTRL_CMD_LADDR/HADDR`, `CRB_CTRL_CMD_SIZE`,
+     `CRB_CTRL_RSP_ADDR`, `CRB_CTRL_RSP_SIZE` (o el buffer base + 0x80 con
+     tamaño acotado a la ventana mapeada);
+  5. escribir la petición TPM2 en el buffer, fijar `CRB_CTRL_CMD_SIZE`, escribir
+     `CRB_CTRL_START.start = 1` y esperar a que la respuesta esté completa;
+     validar tamaño de respuesta (`<=` capacidad) y leerla;
+  6. liberar localidad 0 (`CRB_LOC_CTRL.relinquishAccess`).
+  Todos los bucles de espera con deadline basado en el reloj calibrado
+  (`kernel_core::time`), no bucles infinitos; si el TPM no responde, error
+  tipado y el arranque sigue (política inicial no bloqueante).
+- **TIS:** el hardware real puede exponer `start_method=6` (memory mapped/TIS)
+  con registros `TPM_ACCESS`, `TPM_STS`, `TPM_DATA_FIFO`, `TPM_INTF_CAPABILITY`
+  y `TPM_DID_VID` en la ventana MMIO. Implementar TIS como segundo backend de
+  la misma abstracción de transporte; QEMU `tpm-crb` solo valida CRB en esta
+  oleada. No asumir CRB en hardware físico.
+- **Comandos TPM2 mínimos:** `TPM2_Startup` (si el firmware no lo hizo; OVMF sí
+  lo hace), `TPM2_GetCapability`, `TPM2_PCR_Read`, `TPM2_PCR_Extend` con
+  SHA-256, y `TPM2_PCR_Event` si se quiere huella + evento. Validar tamaños y
+  tags de la respuesta (`TPM_ST_NO_SESSIONS`, `TPM_ST_SESSIONS`) sin pánicos.
+
+### 2.3 Exposición a usuario y sysfs
+
+- `kernel-fs/src/sysfs/catalog.rs` publica solo las clases `tty`, `block`,
+  `net` e `input`. Añadir la clase `tpm` con `tpm0` (y como mínimo `dev` con
+  `major:minor = 10:224`, `uevent` y `tpm_version_major`), manteniendo el
+  formato Linux para que udev/systemd no necesiten casos especiales.
+- `kernel-fs/src/devfs/nodes.rs`: publicar `/dev/tpm0` (char 10:224) cuando el
+  driver esté inicializado; `/dev/tpmrm0` (10:232) y el resource manager pueden
+  quedar para después. Operaciones de lectura/escritura de comandos TPM2
+  acotadas (máximo 4096 bytes) o, en una primera iteración interna, exponer
+  solo sysfs de solo lectura y usar el TPM para medición de arranque sin
+  userspace.
+- Alternativa mínima si se quiere reducir alcance: driver interno de medición
+  sin `/dev/tpm0` (PCR extend + log en sysfs), con `/dev/tpm0` en la oleada
+  siguiente. La decisión debe documentarse antes de implementar; el smoke actual
+  solo verifica firmware y ausencia honesta de soporte de kernel.
+
+### 2.4 Medición de arranque y log de eventos
+
+- `kernel-boot::BootInfo` ya tiene `tpm_event_log: Option<PhysRange>`, pero el
+  stub (`repos/kernel/src/bin/uefi.rs`) siempre pasa `None`. OVMF mide el PE y
+  la configuración de arranque por CRB, y la tabla `TPM2` expone un área de log
+  (`log_address`, `minimum_log_length`; en QEMU 0x7fed3000/64 KiB). El stub
+  debe localizar el log de firmware antes de `ExitBootServices` (área de log
+  de la tabla ACPI `TPM2` o log final de `EFI_TCG2_PROTOCOL` si se usa) y
+  copiarlo a memoria propia o pasarlo como rango reservado validado en
+  `BootInfo.tpm_event_log`.
+- El kernel debe validar el rango, parsear el log TCG2 (cabeceras, algoritmos,
+  eventos `TCG_PCClientPCREvent`, límites de longitud) y publicarlo para
+  auditoría/atestación (sysfs/procfs dedicado; `securityfs` cuando exista).
+  No confiar en el log como sustituto de la verificación de firmas.
+- Política de medición del kernel para lo que el firmware no mide: digerir y
+  extender el initramfs/KBI (incluido el caso de sección embebida), cmdline,
+  versión/ABI y módulos KMA cargados en PCRs acordadas (por ejemplo PCR 9 para
+  initrd/cmdline o una PCR de política documentada). Cada `PCR_Extend` debe ir
+  acompañado de un evento en el log con el mismo digest (SHA-256), y hay que
+  evitar medir dos veces el mismo objeto si el firmware ya lo midió.
+- No implementar en esta oleada: sellado de claves/LUKS, atestación remota,
+  `TPM2_Create`/`Unseal`, TPM 1.2, PPI/ACPI start method, ARM SMC, Pluton ni
+  actualización de firmware. `tpm_event_log=None` debe seguir siendo explícito
+  hasta que el stub lo rellene; no se debe fingir medición.
+
+### 2.5 Integración y orden de arranque
+
+1. Inventario ACPI temprano (`kernel/src/acpi.rs`): parsear `TPM2` y registrar
+   `PlatformInfo` (dirección de control, start method, log). Línea de log
+   estable y tolerante a ausencia.
+2. Tras `paging active` y con el `MmioMapper` disponible (como DRM/IOMMU),
+   inicializar el driver TPM2; si el firmware ya hizo `Startup`, comprobar
+   estado en vez de reinicializar a ciegas.
+3. Antes de `entering userland`, medir los artefactos de arranque que
+   correspondan y conservar/validar el log de firmware.
+4. Publicar `/sys/class/tpm/tpm0` (y `/dev/tpm0` si se decide) y registrar la
+   línea `kernel: tpm2 ...` o `kernel: tpm2 none/error`.
+5. Actualizar `init.rs`/`lib.rs` y la documentación de `kernel-drivers`,
+   `kernel-fs`, `kernel-boot` y `kernel`; sin dependencias circulares ni
+   crates externos.
+
+## 3. Pruebas y criterios de aceptación de la siguiente oleada
+
+- Tests host de `kernel-drivers` para el parser ACPI `TPM2` y la máquina de
+  estados CRB con MMIO simulado (timeouts, respuesta corta, error de TPM).
+- Tests host de `kernel-fs` para `/sys/class/tpm/tpm0` y `dev` 10:224.
+- `tpm-smoke.py` ampliado: cuando el driver exista, exigir
+  `/sys/class/tpm/tpm0`, `kernel: tpm2 ...` en el log y que el log de `swtpm`
+  muestre los `PCR_Extend` adicionales del kernel (por ejemplo PCR de
+  initramfs) sin perder los de firmware; seguir verificando la tabla ACPI
+  `TPM2` CRB. Mantener el modo actual como comprobación de firmware/ausencia
+  mientras no exista driver.
+- QEMU con `swtpm` y OVMF tanto en arranque normal como con Secure Boot
+  (TPM + claves propias); sin regresión de los smokes de arranque/F6.
+- Criterio de seguridad: sin `unsafe` fuera del TCB, todos los `unsafe` con
+  `// SAFETY:`, MMIO supervisor/no ejecutable/cache-disabled, tamaños y
+  direcciones ACPI validados, timeouts acotados, sin filtrar estado del TPM a
+  userland no privilegiado y sin bloquear el arranque ante un TPM ausente o
+  defectuoso.

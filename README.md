@@ -32,7 +32,8 @@ de `vendor/`, `libs/` y `.cargo/`, así que el build puede hacerse offline. Ver
 | [`docs/proposito-y-estado.md`](docs/proposito-y-estado.md) | Propósito, estado actual y nota de workspace. |
 | [`docs/paquetes.md`](docs/paquetes.md) | Metadatos, contenido instalado y política de `kavrion-kernel` y `kavrion-kernel-policy`. |
 | [`docs/build-e-instalacion.md`](docs/build-e-instalacion.md) | Build local con `makepkg`, comprobaciones y instalación con xpm. |
-| [`docs/kbi-y-secure-boot.md`](docs/kbi-y-secure-boot.md) | KBI, generaciones, fallback del initramfs y firma Secure Boot. |
+| [`docs/kbi-y-secure-boot.md`](docs/kbi-y-secure-boot.md) | KBI, alcance de la firma, claves, inscripción OVMF y smokes Secure Boot/TPM. |
+| [`docs/tpm2-diseno.md`](docs/tpm2-diseno.md) | Evidencia TPM2 en QEMU y diseño mínimo de kernel (ACPI TPM2, CRB/TIS, medición). |
 | [`docs/licencia.md`](docs/licencia.md) | Licencia doble y archivos de licencia. |
 | [`docs/tecnica.md`](docs/tecnica.md) | Paquete, política, KBI, versionado, integración con xpm y testing. |
 | [`docs/estructura.md`](docs/estructura.md) | Árbol, responsabilidades, flujos y dónde añadir piezas. |

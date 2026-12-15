@@ -18,6 +18,10 @@ compila con `cargo`.
   ejecuta código en el gestor.
 - `x kernel sync` construye el KBI (PE + sección `.kavrion` con el initramfs)
   y `xgen` archiva kernel/initramfs/KBI para generaciones y rollback.
+- Secure Boot en QEMU/OVMF con claves propias está verificado (imagen sin firmar
+  rechazada, PE firmado y KBI firmado arrancando); `tpm-smoke.py` verifica la
+  parte firmware TPM2 (tabla ACPI `TPM2` CRB y medición de OVMF con `swtpm`).
+  El kernel no tiene driver TPM todavía; el mínimo está en `tpm2-diseno.md`.
 - La receta es funcional para desarrollo. `cargo xtask dist` ya produce el
   tarball fuente reproducible (`kavrion-kernel-src-<pkgver>.tar.zst`/`.tar.gz`,
   `SHA256SUMS` y `README`), pero el `PKGBUILD` todavía no declara ese tarball

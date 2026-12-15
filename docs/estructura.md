@@ -12,10 +12,11 @@ kernel-packaging/
 │   └── policy.toml           # política, perfiles y acciones
 ├── tests/
 │   ├── check-policy.py       # valida el TOML y el sha256 del PKGBUILD
-│   └── run.sh                # sintaxis + esquema + metadatos + guardas
+│   ├── sb-sign-test.sh       # pruebas de sb-sign.sh (PE mínimo, claves, firma)
+│   └── run.sh                # sintaxis + esquema + sb-sign + metadatos + guardas
 ├── kernel.preset             # legado (mkinitcpio), solo referencia
 ├── uki.conf                  # plantilla UKI legada; el flujo actual es KBI
-├── sb-sign.sh                # firma Secure Boot manual
+├── sb-sign.sh                # keygen/sign/verify Secure Boot manual
 ├── rust-toolchain.toml       # pin compartido con el workspace; makepkg no lo usa
 ├── LICENSE
 ├── NOTICE
@@ -24,6 +25,8 @@ kernel-packaging/
 └── docs/
     ├── README.md
     ├── tecnica.md
+    ├── kbi-y-secure-boot.md  # KBI, claves, OVMF y smokes SB/TPM
+    ├── tpm2-diseno.md        # diseño mínimo TPM2 para kernel
     └── estructura.md
 ```
 
@@ -40,14 +43,17 @@ workspace de Cargo de la raíz.
 | `policy/PKGBUILD` | Paquete de datos `arch=(any)`; instala la política y su schema |
 | `policy/policy.toml` | Esquema TOML: perfiles, reglas, hooks, acciones y módulos |
 | `tests/check-policy.py` | Valida esquema, acciones, globs, perfiles y sha256 |
-| `tests/run.sh` | Ejecuta las comprobaciones locales y `makepkg --printsrcinfo` |
+| `tests/sb-sign-test.sh` | Prueba `sb-sign.sh` con un PE mínimo y herramientas locales; omite con aviso si faltan |
+| `tests/run.sh` | Ejecuta las comprobaciones locales, `sb-sign-test.sh` y `makepkg --printsrcinfo` |
 | `kernel.preset` | Plantilla histórica de mkinitcpio; el flujo actual no la usa |
 | `uki.conf` | Plantilla `[UKI]` legada; Kavrion usa KBI y no systemd-stub/ukify |
-| `sb-sign.sh` | Helper manual `sbverify`/`sbsign`; no instala ni firma automáticamente |
+| `sb-sign.sh` | Helper manual `keygen`/`sign`/`verify` con `sbsign`/`sbverify`; salida explícita (`--output`/`--in-place`), claves de laboratorio y sin instalación automática |
 | `rust-toolchain.toml` | Pin de toolchain compartido con el workspace |
 | `README.md` | Resumen, estado, build, instalación y licencia |
 | `docs/README.md` | Índice y estado |
-| `docs/tecnica.md` | Diseño detallado de paquete, política, KBI y testing |
+| `docs/tecnica.md` | Diseño detallado de paquete, política, KBI, Secure Boot, TPM y testing |
+| `docs/kbi-y-secure-boot.md` | KBI, alcance de firma, custodia de claves, inscripción OVMF y smokes QEMU |
+| `docs/tpm2-diseno.md` | Evidencia TPM2 en QEMU y diseño mínimo de kernel (ACPI TPM2, CRB/TIS, medición) |
 | `docs/estructura.md` | Este mapa |
 
 ## Flujo
@@ -110,6 +116,12 @@ xpm -S kavrion-kernel kavrion-kernel-policy
 - El flujo actual es `x kernel sync`: añade la sección `.kavrion` con el
   initramfs al PE de Kavrion, deja el initramfs de fallback en la ESP y
   registra la generación. No se usa systemd-stub/ukify.
-- Firma el KBI final, no el PE suelto, si hay Secure Boot.
+- Firma el KBI final, no el PE suelto, si hay Secure Boot: el initramfs
+  externo de la ESP no está cubierto por la firma del PE.
 - Prueba el arranque con solo el KBI en la ESP (initramfs embebido) y con el
-  fichero externo como fallback.
+  fichero externo como fallback. `repos/kernel-tests/qemu/secureboot-smoke.py`
+  cubre la variante OVMF Secure Boot con claves propias; los logs locales van a
+  `cache/sb/logs/`.
+- Para probar TPM2 de firmware usa `repos/kernel-tests/qemu/tpm-smoke.py`; no
+  añadas soporte TPM simulado al kernel: el trabajo mínimo de kernel está en
+  `docs/tpm2-diseno.md`.
