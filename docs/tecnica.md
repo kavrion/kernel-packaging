@@ -1,9 +1,11 @@
 # kernel-packaging — documentación técnica
 
-**Versión:** 0.5 · **Estado:** `kavrion-kernel` y `kavrion-kernel-policy`
+**Versión:** 0.6 · **Estado:** `kavrion-kernel` y `kavrion-kernel-policy`
 empaquetables en local; tarball de release reproducible con `xtask dist`;
 `PKGBUILD` sin `source=()` y build en chroot limpio pendientes; KBI probado en
-QEMU/OVMF.
+QEMU/OVMF; Secure Boot en QEMU verificado con claves propias y KBI firmado;
+TPM2 de firmware verificado con `swtpm`/`tpm-crb` (el kernel aún no tiene
+driver TPM); hardware físico pendiente.
 
 ## 1. Propósito
 
@@ -136,12 +138,75 @@ sintaxis Bash, `makepkg --printsrcinfo` y guardas de layout
   tras `SizeOfImage` y deja el KBI en
   `/boot/EFI/Linux/kavrion-<version>.efi`; también mantiene el initramfs de
   fallback en la ESP.
+- El stub (`repos/kernel/src/bin/uefi.rs`) lee primero la sección embebida y
+  cae a `EFI/BOOT/initramfs.cpio` de la ESP si no existe. Secure Boot solo
+  autentica el PE cargado: firmar el KBI cubre kernel e initramfs; el
+  initramfs externo de la ESP no queda cubierto por la firma del PE y solo es
+  aceptable como fallback de desarrollo o con una ESP confiable.
 - Cada transacción que cambie el kernel crea una generación con versión, KBI,
   cmdline, ABI de módulos, política aplicada y fecha.
 - `x gen rollback` selecciona la generación anterior; si existe una entrada
   Linux, puede volver a ella.
-- `sb-sign.sh` firma una imagen de forma manual; no hay post-hook de firma ni
-  instalación de claves. Secure Boot firma el KBI completo.
+
+### 4.1 Firma y claves
+
+- `sb-sign.sh` es un helper manual con subcomandos `keygen`, `sign` y
+  `verify`. Firma con `sbsign`, verifica con `sbverify` y no modifica nunca la
+  imagen de entrada sin `--in-place` explícito; `--output` escribe un fichero
+  nuevo (temporal + `sbverify` + renombrado atómico). Si la imagen ya está
+  firmada por el certificado, informa y copia/omite.
+- `keygen --dir DIR` crea `pk`, `kek` y `db` (`.key`/`.crt` RSA-2048
+  autofirmados, claves `0600`, directorio `0700`; `--force` para
+  sobrescribir). Son claves de laboratorio: nunca se usan en producción, no se
+  commitean y se guardan fuera de los repositorios (`cache/sb` en pruebas;
+  claves offline/HSM y `dbx`/rotación para release).
+- No hay post-hook de firma ni instalación automática de claves. Se firma el
+  KBI completo (PE con initramfs embebido); el paquete no toca claves.
+- `tests/sb-sign-test.sh` valida sintaxis, argumentos, `keygen`, firma a
+  `--output`, rechazo de `--output` igual a la entrada, `--in-place` atómico y
+  verificación con un PE mínimo; se ejecuta desde `tests/run.sh` y se omite con
+  aviso si no hay `sbsign`/`sbverify`/`openssl`.
+
+### 4.2 Secure Boot en QEMU (verificado 2026-12-15)
+
+- `repos/kernel-tests/qemu/secureboot-smoke.py [ESP]` genera claves
+  desechables PK/KEK/db, crea un `OVMF_VARS` propio con
+  `virt-fw-vars --set-pk ... --add-kek ... --add-db ... --sb` a partir de
+  `OVMF_VARS.4m.fd`, y arranca con `OVMF_CODE.secboot.4m.fd`.
+- Comprobaciones: `sbverify` rechaza el PE sin firmar y acepta el firmado;
+  arranque negativo rechazado por el firmware (`BdsDxe: ... Access Denied --
+  rejected probably by Secure Boot`) sin llegar al kernel; arranque positivo
+  del PE firmado hasta `kernel-uefi: start`, `kernel: boot ok`,
+  `kernel: entering userland` y `kernel> `; arranque opcional del KBI firmado
+  con initramfs embebido (`initrd: embedded size=`).
+- Evidencia local en `cache/sb/logs/secureboot-{unsigned,signed,kbi}.log`.
+  Salida del smoke: `SKIP` (0) si faltan herramientas/firmware (`SB_STRICT=1`
+  devuelve 2), fallo (1) ante ESP ausente o comprobación incorrecta.
+- Requisitos de inscripción de claves propias en OVMF (vía `virt-fw-vars` y
+  alternativa `efitools`/setup mode), comandos exactos y custodía de claves en
+  [kbi-y-secure-boot.md](kbi-y-secure-boot.md). Las herramientas pueden
+  instalarse por paquete o extraerse sin root en `cache/tools/root`
+  (`SB_TOOLS_DIR`). Hardware físico UEFI con Secure Boot queda pendiente de la
+  fase física.
+
+### 4.3 TPM 2.0
+
+- `repos/kernel-tests/qemu/tpm-smoke.py [ESP]` arranca con `swtpm` y
+  `tpm-crb` (`tpmdev emulator` + `tpm-crb`), verifica que el arranque no
+  regresa y comprueba la parte firmware sin driver de kernel: tabla ACPI `TPM2`
+  leída de la memoria física del guest por QMP (`revision=4`,
+  `control_address=0xfed40040`, `start_method=7` CRB, área de log), actividad
+  TPM2 de OVMF en el log de `swtpm` (incluye `PCR_Extend`) y estado no vacío
+  `tpm2-00.permall`.
+- El kernel actual no soporta TPM: no parsea `TPM2`, no hay driver CRB/TIS, no
+  existen `/sys/class/tpm` ni `/dev/tpm*`, `BootInfo.tpm_event_log` es `None`
+  y no hay medición del kernel. El smoke lo reporta explícitamente y falla si
+  falta la evidencia de firmware. Logs locales en `cache/sb/logs/tpm-boot.log`,
+  `cache/sb/logs/tpm-swtpm.log` y `cache/sb/logs/tpm-acpi.txt`; estado en
+  `cache/sb/tpm-state`.
+- Trabajo mínimo de kernel (ACPI `TPM2`, CRB/TIS, `/dev/tpm0` y
+  `/sys/class/tpm0`, log de eventos, medición de initramfs/KBI/cmdline,
+  pruebas y criterios de aceptación) en [tpm2-diseno.md](tpm2-diseno.md).
 
 ## 5. Integración con xpm
 
@@ -195,7 +260,10 @@ Nada de esto está cableado en este repo; son requisitos de integración.
 
 ### 9.1 Hoy
 
-- `bash tests/run.sh`: sintaxis, esquema, sha256, metadatos y guardas.
+- `bash tests/run.sh`: sintaxis, esquema, sha256, metadatos, guardas y
+  `tests/sb-sign-test.sh` (claves, firma con `--output`, `--in-place`,
+  verificación y rechazo de la entrada sin modo explícito; se omite con aviso
+  si faltan `sbsign`/`sbverify`/`openssl`).
 - `makepkg -f --nodeps` de ambos paquetes (kernel desde el workspace).
 - `pacman -Qip`/`bsdtar` para verificar metadatos y contenido.
 - Instalación real con xpm en un root temporal:
@@ -203,12 +271,26 @@ Nada de esto está cableado en este repo; son requisitos de integración.
   cubierta por el proveedor) e `iana-etc` real de Arch.
 - `cargo test --workspace`, smokes de QEMU y `cargo xtask screenshot` validan
   el kernel/artefacto, no el paquete.
+- `python3 repos/kernel-tests/qemu/secureboot-smoke.py esp`: Secure Boot en
+  OVMF con claves propias de laboratorio; rechazo del PE sin firmar, arranque
+  del PE firmado y del KBI firmado con initramfs embebido. Verificado el
+  2026-12-15; logs en `cache/sb/logs/secureboot-*.log`.
+- `python3 repos/kernel-tests/qemu/tpm-smoke.py esp`: TPM2 con `swtpm` y
+  `tpm-crb`; sin regresión de arranque, tabla ACPI `TPM2` CRB y actividad
+  `PCR_Extend` del firmware, y ausencia honesta de soporte TPM en el kernel.
+  Verificado el 2026-12-15; logs en `cache/sb/logs/tpm-*`.
 
 ### 9.2 Pendiente
 
 - `makepkg` en chroot limpio/CI y `source=()` desde el tarball de `xtask dist`.
 - Instalación en QEMU/OVMF con `x kernel sync` y KBI (arranque real verificado).
-- Boot con y sin Secure Boot.
+- Secure Boot en hardware físico UEFI con claves propias (la variante OVMF con
+  claves propias ya está verificada) y prueba e2e del paquete/instalador.
+- TPM2 en kernel: parser ACPI `TPM2`, driver CRB/TIS, `/dev/tpm0` y
+  `/sys/class/tpm0`, log de eventos y medición de initramfs/KBI/cmdline;
+  ver [tpm2-diseno.md](tpm2-diseno.md).
+- Cablear `secureboot-smoke.py` y `tpm-smoke.py` en la matriz/CI y en el índice
+  de `kernel-tests` (fuera de este repo).
 - Rollback de generación y vuelta a Linux.
 - `xpm -Qkk kavrion-kernel` y auditoría de hooks.
 - Suite de política con DBs Arch reales en CI (hoy validada en local con
@@ -218,9 +300,14 @@ Nada de esto está cableado en este repo; son requisitos de integración.
 
 1. Cablear un `source=()` reproducible en el `PKGBUILD` que consuma el tarball
    de `xtask dist` y validarlo en chroot limpio.
-2. Validar `x kernel sync`/KBI y la generación de arranque en hardware real.
-3. Integrar la política en xpm (parser, plan, hooks y acciones) y mergear el
+2. Validar `x kernel sync`/KBI y la generación de arranque en hardware real, e
+   inscribir claves propias de Secure Boot en firmware físico.
+3. Implementar el mínimo TPM2 de kernel descrito en
+   [tpm2-diseno.md](tpm2-diseno.md) y ampliar `tpm-smoke.py` cuando exista
+   driver.
+4. Integrar la política en xpm (parser, plan, hooks y acciones) y mergear el
    prototipo validado.
-4. Añadir la suite de política a CI con un mirror local.
-5. Firmar paquetes y publicar en `[x]` con SBOM.
-6. Prueba e2e de instalación y rollback.
+5. Añadir la suite de política y los smokes de Secure Boot/TPM a CI con un
+   mirror local o herramientas extraídas.
+6. Firmar paquetes y publicar en `[x]` con SBOM.
+7. Prueba e2e de instalación y rollback.

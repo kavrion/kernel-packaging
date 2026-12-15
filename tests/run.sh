@@ -10,9 +10,13 @@ bash -n kavrion-kernel.install
 bash -n kavrion-kernel-sync
 bash -n policy/PKGBUILD
 bash -n sb-sign.sh
+bash -n tests/sb-sign-test.sh
 
 echo "== policy schema =="
 python3 tests/check-policy.py
+
+echo "== sb-sign tests =="
+bash tests/sb-sign-test.sh
 
 echo "== package metadata =="
 if command -v makepkg >/dev/null 2>&1; then

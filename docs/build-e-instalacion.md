@@ -28,8 +28,10 @@ bash tests/run.sh
 ```
 
 `tests/run.sh` valida sintaxis Bash, el esquema TOML, el sha256 de la política
-fijado en su `PKGBUILD`, `makepkg --printsrcinfo` y que el paquete del kernel
-no instala en `/usr/lib/modules` ni llama a `mkinitcpio`/`depmod`.
+fijado en su `PKGBUILD`, `makepkg --printsrcinfo`, que el paquete del kernel
+no instala en `/usr/lib/modules` ni llama a `mkinitcpio`/`depmod`, y ejecuta
+`tests/sb-sign-test.sh` (que omite las pruebas de firma con aviso si faltan
+`sbsign`/`sbverify`/`openssl`).
 
 ## Tarball de release
 
