@@ -1,0 +1,11 @@
+qemu-desktop
+qemu-img
+libvirt
+virt-manager
+virt-install
+libosinfo
+virt-viewer
+dnsmasq
+iptables
+swtpm
+dmidecode

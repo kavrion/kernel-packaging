@@ -1,6 +1,7 @@
 # Paquetes
 
-Detalle canónico: [tecnica.md](tecnica.md) §2 y §3.
+Detalle canónico: [tecnica.md](tecnica.md) §2 y §3. Instalador y medio live:
+[instalador-y-iso.md](instalador-y-iso.md).
 
 ## Paquetes
 
@@ -9,7 +10,7 @@ Detalle canónico: [tecnica.md](tecnica.md) §2 y §3.
 | Campo | Valor |
 |---|---|
 | `pkgname` | `kavrion-kernel` |
-| `provides` | `linux`, `kavrion-kernel-abi=1` |
+| `provides` | `linux`, `kavrion-kernel-abi=1` (`.xp`: además `kavrion-kernel=<version>-kavrion`) |
 | `conflicts`/`replaces` | `linux`, `linux-lts`, `linux-zen`, `linux-hardened`, `linux-rt`, `linux-rt-lts` |
 | `license` | `GPL-3.0-or-later OR LicenseRef-Kavrion-Commercial` |
 | `install` | `kavrion-kernel.install` (sin mkinitcpio/depmod) |
@@ -17,7 +18,7 @@ Detalle canónico: [tecnica.md](tecnica.md) §2 y §3.
 Contenido:
 
 ```text
-/usr/lib/kavrion/kernel/<version>/
+/usr/lib/kavrion/kernel/<version>-kavrion/
   kernel.efi
   initramfs.cpio
   abi
@@ -25,10 +26,16 @@ Contenido:
   module-abi
   pkgbase
   version
-/usr/lib/kavrion/kernel/current -> <version>
+/usr/lib/kavrion/kernel/current -> <version>-kavrion
 /usr/lib/kavrion/kernel/kavrion-kernel-sync
 /usr/share/licenses/kavrion-kernel/
 ```
+
+`initramfs.cpio` es el initramfs oficial generado por `initramfs/build.sh`
+(no el initramfs de fixtures de `kernel-tests`). Al construir con `xpkg
+kavrion kernel`, el `.xp` contiene el mismo layout salvo el enlace `current`,
+`kavrion-kernel-sync` y las licencias; `install.sh` crea `current` y `x kernel
+sync` acepta un único directorio `<version>-kavrion` sin él.
 
 ### kavrion-kernel-policy
 
@@ -40,9 +47,32 @@ Paquete `arch=(any)`, sin dependencias duras ni scriptlets. Instala:
 /usr/lib/kavrion/kernel-policy/README
 ```
 
-La política define perfiles `kavrion` y `arch-compat`, bloquea kernels Arch
-salvo `--force`, protege los paquetes `kavrion-kernel*`, avisa sobre DKMS y
-declara acciones integradas (`kernel-sync`, `policy-reload`, `module-index`).
-La acción `module-index` se aplica a `kavrion-module-*` y regenera
-`modules.dep` al instalar/actualizar/eliminar módulos. El diseño completo está
-en la documentación interna `docs/25`.
+Se empaqueta con `policy/PKGBUILD` (makepkg) o `policy/XBUILD` (xpkg). La
+política define perfiles `kavrion` y `arch-compat`, bloquea kernels Arch salvo
+`--force`, protege los paquetes `kavrion-kernel*`, avisa sobre DKMS y declara
+acciones integradas (`kernel-sync`, `policy-reload`, `module-index`).
+
+### kavrion-scripts
+
+Paquete `arch=(any)` construido desde `scripts/XBUILD` (o empaquetado por el
+ISO/instalador). Instala:
+
+```text
+/usr/share/kavrion/scripts/{bin,install,skel,etc}/
+/usr/share/kavrion/installer/{xinstall,installer.sh,configurator.sh,...}/
+/usr/bin/x -> /usr/share/kavrion/scripts/bin/x
+/usr/bin/xinstall -> /usr/share/kavrion/installer/xinstall
+/usr/share/licenses/kavrion-scripts/
+```
+
+Depende de `bash`, `coreutils`, `binutils` y `util-linux`; `xpm` es dependencia
+opcional pero el instalador la incluye en el repositorio local. Contiene la
+CLI de aprovisionamiento y los scripts de `xinstall` descritos en
+[instalador-y-iso.md](instalador-y-iso.md).
+
+### xpm y xpkg (repositorio local)
+
+`tools/build-packages.sh` empaqueta los binarios `xpm` y `xpkg` construidos
+desde los checkouts de integración en `.xp` para que el sistema instalado
+conserve el gestor y el constructor. El repositorio local se publica con
+`kavrion.db` y `kavrion.files` (nombres exactos que espera `xpm sync`).

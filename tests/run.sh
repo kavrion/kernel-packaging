@@ -9,14 +9,49 @@ bash -n PKGBUILD
 bash -n kavrion-kernel.install
 bash -n kavrion-kernel-sync
 bash -n policy/PKGBUILD
+bash -n initramfs/build.sh
 bash -n sb-sign.sh
 bash -n tests/sb-sign-test.sh
+bash -n tests/kernel-sync-test.sh
+bash -n tests/installer-test.sh
+bash -n tools/build-packages.sh
+bash -n iso/build-iso.sh
+bash -n iso/profiledef.sh
+bash -n scripts/bin/x
+for f in scripts/bin/x-*.sh scripts/install/*.sh scripts/install/helpers/*.sh \
+         installer/*.sh installer/xinstall iso/airootfs/root/.automated_script.sh; do
+  bash -n "$f"
+done
+
+echo "== initramfs =="
+if command -v cc >/dev/null 2>&1 && command -v cpio >/dev/null 2>&1; then
+  initrd_tmp="$(mktemp -d)"
+  trap 'rm -rf "$initrd_tmp"' EXIT
+  bash initramfs/build.sh "$initrd_tmp" >/dev/null
+  test -x "$initrd_tmp/init"
+  test -s "$initrd_tmp/initramfs.cpio"
+  cpio -it < "$initrd_tmp/initramfs.cpio" | grep -qx init
+  if readelf -l "$initrd_tmp/init" | grep -q INTERP; then
+    echo "initramfs init must be a static ELF" >&2
+    exit 1
+  fi
+  rm -rf "$initrd_tmp"
+  trap - EXIT
+else
+  echo "cc/cpio not found; skipped initramfs build" >&2
+fi
 
 echo "== policy schema =="
 python3 tests/check-policy.py
 
 echo "== sb-sign tests =="
 bash tests/sb-sign-test.sh
+
+echo "== kernel sync =="
+bash tests/kernel-sync-test.sh
+
+echo "== installer plan =="
+bash tests/installer-test.sh
 
 echo "== package metadata =="
 if command -v makepkg >/dev/null 2>&1; then

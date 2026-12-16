@@ -1,0 +1,27 @@
+# Additional packages for the full profile.
+base-devel
+alsa-utils
+pipewire
+pipewire-pulse
+pipewire-alsa
+wireplumber
+polkit
+kitty
+sddm
+noto-fonts
+noto-fonts-emoji
+ttf-dejavu
+terminus-font
+nano
+vim
+openssh
+network-manager-applet
+bluez
+bluez-utils
+xdg-utils
+xdg-user-dirs
+xorg-xwayland
+libdrm
+mesa
+vulkan-intel
+vulkan-radeon

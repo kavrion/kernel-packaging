@@ -1,0 +1,30 @@
+# Core userland packages installed on every Kavrion system.
+# The base set (filesystem, bash, archlinux-keyring, base) is installed first
+# by install.sh; this list adds tools required by the installed system.
+linux-firmware
+sudo
+networkmanager
+iwd
+wpa_supplicant
+openssh
+zsh
+rsync
+curl
+wget
+git
+gnupg
+jq
+tar
+zstd
+unzip
+python
+vim
+nano
+man-db
+which
+iproute2
+pciutils
+binutils
+efibootmgr
+dosfstools
+e2fsprogs

@@ -1,0 +1,35 @@
+[package]
+name = "kavrion-kernel-policy"
+version = "1"
+release = 1
+description = "Kavrion kernel install policy and profiles (data only)"
+url = "https://github.com/kavrion/kernel-packaging"
+license = ["GPL-3.0-or-later", "LicenseRef-Kavrion-Commercial"]
+arch = ["any"]
+provides = ["kavrion-kernel-policy-data"]
+
+[dependencies]
+optdepends = [
+  "kavrion-kernel: kernel provider covered by this policy",
+  "xpm: package manager that enforces the policy"
+]
+
+[source]
+urls = []
+
+[build]
+package = """
+set -e
+install -d "$pkgdir/usr/share/kavrion/kernel-policy" "$pkgdir/usr/lib/kavrion/kernel-policy"
+install -m 0644 "$startdir/policy.toml" "$pkgdir/usr/share/kavrion/kernel-policy/policy.toml"
+printf 'schema=1\\npolicy=policy.toml\\n' > "$pkgdir/usr/lib/kavrion/kernel-policy/schema.txt"
+cat > "$pkgdir/usr/lib/kavrion/kernel-policy/README" <<'EOF'
+Kavrion kernel policy (data only).
+
+xpm reads /usr/share/kavrion/kernel-policy/policy.toml, applies
+/etc/kavrion/kernel-policy.d/*.toml overrides and selects the profile
+from /etc/kavrion/profile (kavrion or arch-compat).
+EOF
+chmod 0644 "$pkgdir/usr/lib/kavrion/kernel-policy/README" \
+  "$pkgdir/usr/lib/kavrion/kernel-policy/schema.txt"
+"""
