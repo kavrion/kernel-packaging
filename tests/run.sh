@@ -15,6 +15,7 @@ bash -n tests/sb-sign-test.sh
 bash -n tests/kernel-sync-test.sh
 bash -n tests/installer-test.sh
 bash -n installer/validate.sh
+bash -n installer/guard.sh
 bash -n tools/build-packages.sh
 bash -n iso/build-iso.sh
 bash -n iso/profiledef.sh

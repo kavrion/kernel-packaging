@@ -87,6 +87,10 @@ check "ISO has a bash login hook for xinstall" \
     test -s "$PKG/iso/airootfs/root/.bash_profile"
 check "ISO autologin drop-in exists for tty1" \
     test -s "$PKG/iso/airootfs/etc/systemd/system/getty@tty1.service.d/autologin.conf"
+check "installer guard exists and is sourced by xinstall" \
+    bash -c "test -s '$PKG/installer/guard.sh' && grep -q 'guard.sh' '$PKG/installer/xinstall'"
+check "installer refuses installed systems by default" \
+    grep -q 'kavrion_require_live_environment' "$PKG/installer/install.sh"
 
 if [[ "$FAIL" -ne 0 ]]; then
     echo "installer-test: failures detected"

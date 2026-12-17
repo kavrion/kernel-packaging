@@ -21,6 +21,14 @@ if [[ "$AUTO_REQUESTED" != "1" ]]; then
     exit 0
 fi
 
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=guard.sh
+source "$DIR/guard.sh"
+if ! kavrion_require_live_environment; then
+    dbg "refusing to run autoinstall on an installed system"
+    exit 1
+fi
+
 fail_auto() {
     dbg "error: $*"
     exit 1
@@ -51,7 +59,6 @@ if [[ ! -f "$JSON" ]]; then
     fail_auto "x-install.json missing on cidata"
 fi
 
-DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$DIR/network.sh"
 if ! network_setup; then
     umount "$CIMNT" 2>/dev/null || true

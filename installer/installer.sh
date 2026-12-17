@@ -11,6 +11,8 @@ if [[ "${X_SKIP_INSTALLER:-0}" == "1" ]]; then
 fi
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$DIR/guard.sh"
+kavrion_require_live_environment || exit 1
 source "$DIR/ui.sh"
 source "$DIR/network.sh"
 

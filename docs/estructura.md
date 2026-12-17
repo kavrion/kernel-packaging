@@ -28,6 +28,7 @@ kernel-packaging/
 │   ├── configurator.sh       # configuración guiada de texto/gum; escribe JSON (incl. NetworkManager)
 │   ├── install.sh            # partición, xpm, branding/config, aprovisionamiento, boot, validación
 │   ├── validate.sh           # validación post-instalación (sourced por install.sh)
+│   ├── guard.sh              # rechaza xinstall sobre un sistema ya instalado
 │   ├── network.sh            # red Ethernet/WiFi del live y persistencia WiFi
 │   ├── ui.sh                 # gum o fallback de texto
 │   ├── packages/             # listas core/full/desktop-{sway,hyprland,niri,kde}/virtualización
@@ -88,6 +89,7 @@ workspace de Cargo de la raíz.
 | `scripts/install/helpers/pkg.sh` | Backend xpm (con fallback pacman opcional) |
 | `installer/install.sh` | Flujo real: GPT/ESP/ext4, xpm, branding y configuración (os-release, 10-arch, hwdb, systemd patch, getty, NetworkManager habilitado por defecto con opt-out), aprovisionamiento, boot y validación post-instalación |
 | `installer/validate.sh` | `validate_target`: valida montajes, paquetes, ejecutables, kernel, branding, usuario/grupos/sudoers, servicios, red, bootloader, KBI e initramfs; cualquier fallo incrementa `VALIDATION_FAILURES` y aborta antes de `KAVRION_INSTALL_DONE` |
+| `installer/guard.sh` | `kavrion_require_live_environment`: rechaza `xinstall`/`install.sh` sobre una raíz ya instalada (label `kavrion-root` o `/etc/kavrion/profile` sin `/run/archiso`), salvo `KAVRION_ALLOW_INSTALL_FROM_INSTALLED=1` |
 | `installer/configurator.sh` | Recoge opciones en texto/gum y escribe el JSON de instalación, incluido `"networkmanager":"yes|no"` |
 | `installer/autoinstall.sh` | Autoinstalación desde `cidata` con `KAVRION_AUTO=1` o `kavrion.auto=1`/`xauto=1`; falla si falta `cidata`/JSON, carga `x-install.env` antes de `network_setup` |
 | `installer/network.sh` | Red Ethernet/WiFi del live y copia de conexiones WiFi al target |

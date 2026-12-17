@@ -22,6 +22,7 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$DIR/ui.sh"
 source "$DIR/network.sh"
 source "$DIR/validate.sh"
+source "$DIR/guard.sh"
 INSTALLER_DIR="$DIR"
 
 JSON="${X_INSTALL_JSON:-/tmp/x-install.json}"
@@ -127,6 +128,7 @@ if [[ "$DRY" == "1" ]]; then
 fi
 
 [[ "$(id -u)" -eq 0 ]] || die "requires root"
+kavrion_require_live_environment || exit 1
 [[ -b "$DISK" ]] || die "$DISK is not a block device"
 if [[ "$DISK" =~ ^/dev/(fd|sr|loop|zram|ram|dm-) ]]; then
     die "$DISK is not an installable disk"

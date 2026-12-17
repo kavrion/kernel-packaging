@@ -13,12 +13,8 @@ export X_CLI=1
 
 meta() {
     local f="$1" k="$2" line
-    while IFS= read -r line; do
-        case "$line" in
-            "# x:$k="*) printf '%s' "${line#"# x:$k="}" ; return 0 ;;
-        esac
-    done < <(head -n 60 "$f")
-    return 0
+    line="$(head -n 60 "$f" 2>/dev/null | grep -m1 "^# x:$k=" || true)"
+    printf '%s' "${line#"# x:$k="}"
 }
 
 list_cmds() {
@@ -32,11 +28,11 @@ show_help() {
     echo
     echo "Commands:"
     local c f s
-    while IFS= read -r c; do
+    for c in $(list_cmds | sort); do
         f="$X_BIN/x-$c.sh"
         s="$(meta "$f" summary)"
         printf '  %-14s %s\n' "${c//-/ }" "${s:-}"
-    done < <(list_cmds | sort)
+    done
     echo
     echo "Help: x help"
 }

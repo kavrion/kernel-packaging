@@ -157,6 +157,12 @@ lleva `kavrion.auto=1`/`xauto=1` ejecuta `autoinstall.sh` (que acepta ambas
 vías y falla con código distinto de cero si faltan `cidata` o el JSON). El
 flujo interactivo llama a `network.sh`, al configurador y a `install.sh`:
 
+`xinstall` es solo para el medio live; en un sistema ya instalado (raíz con
+label `kavrion-root` o `/etc/kavrion/profile` sin `/run/archiso`) se niega a
+ejecutarse salvo `KAVRION_ALLOW_INSTALL_FROM_INSTALLED=1`, para no reinstalar
+sobre la raíz en marcha. En el sistema instalado se usa `xpm` (por ejemplo
+`sudo xpm install hyprland`) y `x` para aprovisionar.
+
 1. **Configuración** (`configurator.sh`): interfaz de texto con `gum` o
    fallback de texto (`ui.sh`, `X_INSTALL_PLAIN=1` fuerza texto); disco, modo
    wipe/dualboot, ESP (2 GiB por defecto o manual 4/6/8/10 GiB), idioma,

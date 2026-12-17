@@ -104,9 +104,14 @@ network_setup() {
         return 1
     fi
 
-    local i networks sel password_try
+    local i networks sel password_try netfile
+    local -a networks=()
     for ((i = 0; i < 3; i++)); do
-        mapfile -t networks < <(network_wifi_networks)
+        networks=()
+        netfile="$(mktemp)" || { network_ui_err "Could not create a temporary file"; return 1; }
+        network_wifi_networks > "$netfile"
+        mapfile -t networks < "$netfile"
+        rm -f "$netfile"
         if [[ "${#networks[@]}" -eq 0 ]]; then
             network_ui_warn "No WiFi networks detected"
             confirm_yes "Retry the scan?" y || break
