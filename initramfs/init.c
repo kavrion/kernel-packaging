@@ -30,6 +30,9 @@ typedef unsigned char u8;
 #define SYS_getdents64 217
 
 #define O_RDONLY 0
+#define O_WRONLY 1
+#define O_TRUNC 01000
+#define O_CREAT 0100
 #define O_DIRECTORY 0200000
 #define MS_RDONLY 1
 
@@ -236,6 +239,22 @@ static int read_file(const char *path, char *buffer, u64 max) {
     buffer[read] = 0;
     return (int)read;
 }
+
+static void copy_resolv_conf_to_root(void) {
+    char buffer[256];
+    int length = read_file("/etc/resolv.conf", buffer, sizeof(buffer));
+    if (length <= 0) return;
+    long fd = syscall3(SYS_open, (long)"/mnt/etc/resolv.conf",
+                       O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) {
+        write_str("kavrion-init: resolv.conf copy failed\n");
+        return;
+    }
+    long written = syscall3(SYS_write, fd, (long)buffer, (long)length);
+    syscall1(SYS_close, fd);
+    if (written != length) write_str("kavrion-init: resolv.conf write failed\n");
+}
+
 
 struct Ext4Probe {
     int present;
@@ -496,6 +515,8 @@ __attribute__((section(".text._start"), noreturn)) void _start(void) {
     write_str(init_path);
     write_str("\n");
 
+    copy_resolv_conf_to_root();
+
     if (!mount_pseudo("proc", "/proc", "proc")) fail("mount /proc", 1);
     if (!mount_pseudo("sysfs", "/sys", "sysfs")) fail("mount /sys", 1);
     if (!mount_pseudo("cgroup2", "/sys/fs/cgroup", "cgroup2")) fail("mount /sys/fs/cgroup", 1);
@@ -508,8 +529,9 @@ __attribute__((section(".text._start"), noreturn)) void _start(void) {
     if (rc != 0) fail("chroot", rc);
     syscall1(SYS_chdir, (long)"/");
 
-    const char *argv[2];
+    const char *argv[3];
     argv[0] = init_path;
+    argv[2] = 0;
     if (str_eq(init_path, "/usr/lib/systemd/systemd")) {
         argv[1] = "--log-target=console";
     } else {

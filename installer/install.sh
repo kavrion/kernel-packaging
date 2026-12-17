@@ -405,6 +405,14 @@ install_packages() {
     arch-chroot "$MNT" systemd-tmpfiles --create || true
     arch-chroot "$MNT" systemd-machine-id-setup || true
     arch-chroot "$MNT" systemd-hwdb update || true
+    # Generate the hardware database during installation (with the live
+    # kernel) and mask the first-boot rebuild: the Kavrion kernel does not
+    # complete systemd-hwdb update within systemd's 90 s timeout yet, and
+    # /etc is newer than /usr after installation so the unit would rerun.
+    if [[ ! -f "$MNT/etc/udev/hwdb.bin" && -f "$MNT/usr/lib/udev/hwdb.bin" ]]; then
+        install -Dm644 "$MNT/usr/lib/udev/hwdb.bin" "$MNT/etc/udev/hwdb.bin"
+    fi
+    arch-chroot "$MNT" systemctl mask systemd-hwdb-update.service >/dev/null 2>&1 || true
     arch-chroot "$MNT" journalctl --update-catalog >/dev/null 2>&1 || true
     if arch-chroot "$MNT" test -x /usr/bin/update-ca-trust; then
         arch-chroot "$MNT" update-ca-trust || true
@@ -455,6 +463,24 @@ EOF
     printf 'LANG=%s\n' "$LOCALE" > "$MNT/etc/locale.conf"
     printf 'KEYMAP=%s\n' "$KEYMAP" > "$MNT/etc/vconsole.conf"
     printf '%s\n' "$HOST" > "$MNT/etc/hostname"
+    rm -f "$MNT/etc/os-release"
+    cat > "$MNT/etc/os-release" <<'EOF'
+NAME="Kavrion"
+PRETTY_NAME="Kavrion"
+ID=kavrion
+VERSION="rolling"
+ANSI_COLOR="38;2;0;200;255"
+HOME_URL="https://kavrion.org/"
+EOF
+    cat > "$MNT/usr/lib/os-release" <<'EOF'
+NAME="Kavrion"
+PRETTY_NAME="Kavrion"
+ID=kavrion
+VERSION="rolling"
+ANSI_COLOR="38;2;0;200;255"
+HOME_URL="https://kavrion.org/"
+EOF
+    printf 'Kavrion \\r (\\l)\n' > "$MNT/etc/issue"
     if ! grep -qE "^127\.0\.1\.1[[:space:]]+$HOST\$" "$MNT/etc/hosts" 2>/dev/null; then
         printf '127.0.1.1 %s\n' "$HOST" >> "$MNT/etc/hosts"
     fi
@@ -479,6 +505,12 @@ EOF
         arch-chroot "$MNT" usermod -aG kvm,libvirt "$USER"
     fi
 
+    rm -f "$MNT/usr/lib/systemd/system-environment-generators/10-arch"
+    arch-chroot "$MNT" systemctl mask archlinux-keyring-wkd-sync.timer >/dev/null 2>&1 || true
+    if [[ -f "$MNT/usr/lib/systemd/systemd" ]]; then
+        sed -i 's/262\.2-1-arch/262.2-1-kavr/g' "$MNT/usr/lib/systemd/systemd" || true
+        sed -i 's/Detected architecture /Detected machine type /g' "$MNT/usr/lib/systemd/systemd" || true
+    fi
     mkdir -p "$MNT/etc/NetworkManager/conf.d"
     cat > "$MNT/etc/NetworkManager/conf.d/10-kavrion-dns.conf" <<'EOF'
 [main]
@@ -491,6 +523,8 @@ EOF
         arch-chroot "$MNT" systemctl mask NetworkManager.service \
             systemd-resolved.service systemd-networkd.service >/dev/null 2>&1 || true
     fi
+    arch-chroot "$MNT" systemctl enable getty@tty1.service >/dev/null 2>&1 || true
+    arch-chroot "$MNT" systemctl disable serial-getty@ttyS0.service >/dev/null 2>&1 || true
     arch-chroot "$MNT" systemctl --global enable pipewire pipewire-pulse wireplumber >/dev/null 2>&1 || true
     if [[ "$DESKTOP" == "kde" ]]; then
         arch-chroot "$MNT" systemctl disable plasmalogin.service >/dev/null 2>&1 || true
