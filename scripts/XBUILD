@@ -1,0 +1,50 @@
+[package]
+name = "kavrion-scripts"
+version = "0.1.0"
+release = 1
+description = "Kavrion provisioning CLI (x setup, kernel KBI sync) and installer scripts"
+url = "https://github.com/kavrion/kernel-packaging"
+license = ["GPL-3.0-or-later", "LicenseRef-Kavrion-Commercial"]
+arch = ["any"]
+
+[dependencies]
+depends = ["bash", "coreutils", "binutils", "util-linux"]
+optdepends = [
+  "xpm: native package manager for x update/setup",
+  "gum: interactive installer UI",
+  "arch-install-scripts: genfstab and arch-chroot helpers"
+]
+
+[source]
+urls = []
+
+[build]
+package = """
+set -e
+install -d "$pkgdir/usr/share/kavrion/scripts" "$pkgdir/usr/bin"
+for d in bin install skel etc; do
+  [ -d "$startdir/$d" ] || continue
+  cp -a "$startdir/$d" "$pkgdir/usr/share/kavrion/scripts/"
+done
+find "$pkgdir/usr/share/kavrion/scripts/bin" \
+     "$pkgdir/usr/share/kavrion/scripts/install" \
+     -type f \\( -name '*.sh' -o -name x \\) -exec chmod 0755 {} +
+ln -s /usr/share/kavrion/scripts/bin/x "$pkgdir/usr/bin/x"
+if [ -d "$startdir/../installer" ]; then
+  install -d "$pkgdir/usr/share/kavrion/installer"
+  cp -a "$startdir/../installer/." "$pkgdir/usr/share/kavrion/installer/"
+  chmod 0755 "$pkgdir/usr/share/kavrion/installer"/*.sh \
+    "$pkgdir/usr/share/kavrion/installer/xinstall" 2>/dev/null || true
+  ln -s /usr/share/kavrion/installer/xinstall "$pkgdir/usr/bin/xinstall"
+fi
+install -d "$pkgdir/usr/share/licenses/$pkgname"
+if [ -f "$startdir/../LICENSE" ]; then
+  install -m 0644 "$startdir/../LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+fi
+if [ -f "$startdir/../LICENSE-GPL-3.0" ]; then
+  install -m 0644 "$startdir/../LICENSE-GPL-3.0" "$pkgdir/usr/share/licenses/$pkgname/LICENSE-GPL-3.0"
+fi
+if [ -f "$startdir/../NOTICE" ]; then
+  install -m 0644 "$startdir/../NOTICE" "$pkgdir/usr/share/licenses/$pkgname/NOTICE"
+fi
+"""

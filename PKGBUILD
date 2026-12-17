@@ -37,6 +37,7 @@ makedepends=(
   'rust'
   'cargo'
   'binutils'
+  'gcc'
   'cpio'
   'zstd'
   'git'
@@ -58,8 +59,9 @@ sha256sums=(
   'SKIP'
 )
 
-# Development build path: use a prebuilt kernel.efi from $startdir or build
-# the UEFI artifact from the local workspace. `cargo xtask dist` produces the
+# Development build path: use a prebuilt kernel.efi/initramfs.cpio from
+# $startdir or build the UEFI artifact from the local workspace and the
+# official initramfs from initramfs/init.c. `cargo xtask dist` produces the
 # reproducible release tarball; wiring it into source=() is still pending, so
 # release builds also use the extracted workspace.
 build() {
@@ -81,9 +83,12 @@ build() {
     # shellcheck disable=SC1090
     source "$workspace/scripts/env.sh"
   fi
-  ( cd "$workspace" && cargo xtask image --release --offline )
-  cp "$workspace/esp/EFI/BOOT/BOOTX64.EFI" "$srcdir/kernel.efi"
-  cp "$workspace/esp/EFI/BOOT/initramfs.cpio" "$srcdir/initramfs.cpio"
+  ( cd "$workspace" && cargo xtask uefi --release --offline )
+  cp "$workspace/target/x86_64-unknown-uefi/release/kernel-uefi.efi" \
+    "$srcdir/kernel.efi"
+
+  bash "$startdir/initramfs/build.sh" "$srcdir/initramfs-build"
+  cp "$srcdir/initramfs-build/initramfs.cpio" "$srcdir/initramfs.cpio"
 }
 
 package() {

@@ -3,4 +3,4 @@
 pkg/
 src/
 /target/
-*.pkg.tar.zst
+initramfs/build/

@@ -1,10 +1,14 @@
-# TPM 2.0 en Kavrion — diseño mínimo para la siguiente oleada
+# TPM 2.0 en Kavrion — implementación y diseño
 
-**Estado:** nota de diseño; el kernel actual no tiene driver TPM. La parte de
-firmware/emulador en QEMU ya está verificada por `tpm-smoke.py`. Este documento
-fija qué falta exactamente, con el mínimo trabajo de kernel para TPM2
-CRB/TIS, medición y log de eventos, sin crates externos y sin `unsafe` fuera
-del TCB (`kernel-core`/`arch`).
+**Estado (actualizado 2026-12-16):** el kernel implementa el mínimo de TPM2:
+parser ACPI `TPM2`, CRB por polling, `GetCapability`, `PCR_Read` y
+`PCR_Extend` SHA-256 en PCR 16, `/dev/tpm0` (10:224) y
+`/sys/class/tpm/tpm0` (`dev=10:224`, `tpm_version_major=2`). `tpm-smoke.py`
+verifica firmware (`swtpm` + `tpm-crb`) y el TPM del kernel. Las secciones de
+diseño que siguen conservan el plan original; lo que queda pendiente es log
+TCG2/`BootInfo.tpm_event_log`, `/dev/tpmrm0`, TIS/TPM 1.2 real, sellado y
+atestación, y validación en hardware físico. Sin crates externos y sin
+`unsafe` fuera del TCB (`kernel-core`/`arch`).
 
 ## 1. Evidencia verificada en QEMU (2026-12-15)
 
@@ -27,15 +31,16 @@ emulator,id=tpm0` + `-device tpm-crb,tpmdev=tpm0` (`swtpm socket --tpm2
   `Shutdown=2`; los conteos varían con el arranque) y deja el estado
   `tpm2-00.permall` no vacío (4473 bytes). Los `PCR_Extend` confirman que
   OVMF mide el arranque a través del CRB.
-- El kernel no participa: `/sys/class` solo publica `block,input,net,tty`,
-  `/sys/class/tpm` no existe, no hay `/dev/tpm*`, el log serie no contiene
-  líneas TPM y el stub entrega `BootInfo.tpm_event_log = None`.
+- En la evidencia inicial el kernel no participaba (`/sys/class/tpm` y
+  `/dev/tpm*` ausentes, `BootInfo.tpm_event_log = None`). La implementación
+  posterior añade el TPM del kernel; el stub sigue entregando
+  `BootInfo.tpm_event_log = None`.
 
-`repos/kernel-tests/qemu/tpm-smoke.py` comprueba estos puntos y falla si el
-firmware no expone `TPM2` CRB o si no hay `PCR_Extend`. No simula soporte de
+`repos/kernel-tests/qemu/tpm-smoke.py` comprueba la evidencia de firmware y,
+con el driver actual, `/dev/tpm0`, `/sys/class/tpm/tpm0` y la medición del
 kernel.
 
-## 2. Piezas de kernel que faltan
+## 2. Piezas de kernel (implementadas y límites)
 
 ### 2.1 Inventario ACPI `TPM2`
 

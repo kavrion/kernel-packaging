@@ -8,9 +8,17 @@ siguiente oleada: [tpm2-diseno.md](tpm2-diseno.md).
 - `kernel.preset` y `uki.conf` quedan como material de referencia del modelo
   anterior basado en mkinitcpio; el flujo actual es `x kernel sync` (KBI).
 - El KBI es el PE de Kavrion con una sección `.kavrion` (nombre lógico
-  `.kavrion.initrd`) que contiene el initramfs.
+  `.kavrion.initrd`) que contiene el initramfs oficial (`initramfs/init.c`).
 - El stub (`repos/kernel/src/bin/uefi.rs`) prefiere esa sección embebida y, si
-  no existe, cae al fichero `EFI/BOOT/initramfs.cpio` de la ESP.
+  no existe, cae al fichero `EFI/BOOT/initramfs.cpio` de la ESP. También lee
+  `LoadOptions` (cmdline de `systemd-boot`/UEFI) y la pasa al kernel, que la
+  publica en `/proc/cmdline`; el init usa `root=UUID=...` para montar la raíz,
+  copia `/etc/resolv.conf` desde el initramfs a `/mnt/etc/resolv.conf` si
+  existe (sin pisar el del sistema si falta) y ejecuta systemd con un `argv`
+  de 3 entradas y `NULL` final.
+- `x kernel sync` escribe `<ESP>/loader/entries/kavrion.conf` con `efi` +
+  `options` y crea `loader.conf` si falta. El port Kavrion de `scripts/` no
+  incluye `xgen`; las generaciones/rollback quedan como integración futura.
 - Secure Boot autentica el PE que carga el firmware. Por tanto:
   - firmar el KBI cubre kernel e initramfs embebido en una sola imagen;
   - el `EFI/BOOT/initramfs.cpio` externo **no** está cubierto por la firma del
@@ -211,18 +219,14 @@ comprobación fallida sale con 1. Variables útiles: `OVMF_CODE`, `OVMF_VARS`,
 ## 6. TPM 2.0 y alcance restante
 
 - `repos/kernel-tests/qemu/tpm-smoke.py esp` arranca la ESP con `swtpm` y
-  `tpm-crb`, verifica que no hay regresión de arranque y comprueba de forma
-  honesta la parte firmware: tabla ACPI `TPM2` extraída de la memoria física
-  del guest por QMP (`revision=4`, `platform_class=0`,
-  `control_address=0xfed40040`, `start_method=7` CRB, área de log en
-  `0x7fed3000` de 64 KiB), actividad TPM2 en el log de `swtpm` (incluye
-  `PCR_Extend`, `PCR_Read`, `Startup`, `Shutdown`) y estado no vacío de
-  `swtpm`.
-- El kernel actual **no** tiene soporte TPM: no parsea la tabla ACPI `TPM2`,
-  no hay driver CRB/TIS, `/sys/class/tpm` y `/dev/tpm*` no existen, el stub
-  pasa `BootInfo.tpm_event_log = None` y no hay política de medición. El smoke
-  lo reporta y no simula soporte. El trabajo mínimo de kernel está en
-  [tpm2-diseno.md](tpm2-diseno.md).
-- Pendiente fuera de este cierre sin hardware: validación en hardware físico
-  x86_64 UEFI con Secure Boot y TPM 2.0 reales, inscripción de claves propias
-  en firmware físico, sellado/atestación, y driver/medición TPM2 en el kernel.
+  `tpm-crb`, verifica que no hay regresión de arranque y comprueba la tabla
+  ACPI `TPM2` extraída de la memoria física del guest por QMP (`revision=4`,
+  `platform_class=0`, `control_address=0xfed40040`, `start_method=7` CRB, área
+  de log en `0x7fed3000` de 64 KiB), la actividad TPM2 en el log de `swtpm`
+  (`PCR_Extend`, `PCR_Read`, `Startup`, `Shutdown`) y el TPM del kernel.
+- El kernel implementa ACPI `TPM2`, CRB por polling, `GetCapability`,
+  `PCR_Read`/`PCR_Extend` SHA-256 en PCR 16, `/dev/tpm0` (`10:224`) y
+  `/sys/class/tpm/tpm0` (`dev=10:224`, `tpm_version_major=2`). El stub sigue
+  pasando `BootInfo.tpm_event_log = None`; el log TCG2, `/dev/tpmrm0`,
+  TIS/TPM 1.2, sellado/atestación y hardware físico quedan pendientes (ver
+  [tpm2-diseno.md](tpm2-diseno.md)).

@@ -4,29 +4,63 @@
 
 ```text
 kernel-packaging/
-├── PKGBUILD                  # receta de kavrion-kernel
+├── PKGBUILD                  # receta Arch de kavrion-kernel
 ├── kavrion-kernel.install    # fallback de instalación (sin mkinitcpio/depmod)
 ├── kavrion-kernel-sync       # sync con x kernel sync (idempotente)
+├── initramfs/
+│   ├── init.c                # /init freestanding: cmdline/UUID/ext4, resolv.conf, exec argv con NULL
+│   ├── init.ld               # linker script freestanding a 0x400000
+│   └── build.sh              # compila init y genera initramfs.cpio
 ├── policy/
 │   ├── PKGBUILD              # receta de kavrion-kernel-policy (datos)
+│   ├── XBUILD                # receta xpkg de la política
 │   └── policy.toml           # política, perfiles y acciones
+├── scripts/
+│   ├── XBUILD                # receta xpkg de kavrion-scripts
+│   ├── bin/                  # x y subcomandos (setup, kernel, info, update)
+│   ├── install/              # fases root/user y helpers
+│   ├── skel/                 # semillas de /etc/skel
+│   └── etc/                  # overlay /etc documentado
+├── installer/
+│   ├── xinstall              # entrada live: autoinstall o installer.sh
+│   ├── installer.sh          # flujo interactivo (red -> configurador -> install.sh)
+│   ├── autoinstall.sh        # autoinstalación por cidata y kavrion.auto=1/xauto=1
+│   ├── configurator.sh       # configuración guiada de texto/gum; escribe JSON
+│   ├── install.sh            # partición, xpm, branding/config, aprovisionamiento, boot
+│   ├── network.sh            # red Ethernet/WiFi del live y persistencia WiFi
+│   ├── ui.sh                 # gum o fallback de texto
+│   ├── packages/             # listas core/full/desktop-{sway,hyprland,niri,kde}/virtualización
+│   └── kavrion-autoinstall.service
+├── tools/
+│   └── build-packages.sh     # xpkg + repositorio local kavrion.db
+├── iso/
+│   ├── profiledef.sh         # perfil mkarchiso
+│   ├── packages.x86_64       # paquetes del live
+│   ├── pacman.conf           # repos Arch del build
+│   ├── grub/grub.cfg         # menú normal y autoinstall
+│   ├── airootfs/             # autologin, zlogin, script, motd
+│   └── build-iso.sh          # staging + mkarchiso
 ├── tests/
-│   ├── check-policy.py       # valida el TOML y el sha256 del PKGBUILD
-│   ├── sb-sign-test.sh       # pruebas de sb-sign.sh (PE mínimo, claves, firma)
-│   └── run.sh                # sintaxis + esquema + sb-sign + metadatos + guardas
+│   ├── check-policy.py       # TOML, acciones, globs, perfiles y sha256
+│   ├── sb-sign-test.sh       # pruebas de sb-sign.sh
+│   ├── kernel-sync-test.sh   # KBI, entrada systemd-boot e idempotencia
+│   ├── installer-test.sh     # plan X_DRY=1, rechazos y listas
+│   └── run.sh                # comprobaciones locales completas
 ├── kernel.preset             # legado (mkinitcpio), solo referencia
 ├── uki.conf                  # plantilla UKI legada; el flujo actual es KBI
 ├── sb-sign.sh                # keygen/sign/verify Secure Boot manual
 ├── rust-toolchain.toml       # pin compartido con el workspace; makepkg no lo usa
-├── LICENSE
-├── NOTICE
-├── COMMERCIAL.md
-├── README.md
+├── LICENSE, NOTICE, COMMERCIAL.md, README.md
 └── docs/
     ├── README.md
+    ├── proposito-y-estado.md # propósito, estado, validación y pendientes
+    ├── paquetes.md           # metadatos y contenido de los paquetes
+    ├── build-e-instalacion.md # build, tarball, instalación e ISO
     ├── tecnica.md
+    ├── instalador-y-iso.md   # xinstall, scripts, xpkg/repo local e ISO
     ├── kbi-y-secure-boot.md  # KBI, claves, OVMF y smokes SB/TPM
-    ├── tpm2-diseno.md        # diseño mínimo TPM2 para kernel
+    ├── tpm2-diseno.md        # TPM2 en kernel (actualizado) y límites
+    ├── licencia.md
     └── estructura.md
 ```
 
@@ -37,45 +71,68 @@ workspace de Cargo de la raíz.
 
 | Archivo | Responsabilidad |
 |---|---|
-| `PKGBUILD` | Metadatos, dependencias, `build()` y `package()` de `kavrion-kernel`; instala en `/usr/lib/kavrion/kernel/` |
+| `PKGBUILD` | Metadatos, dependencias, `build()` y `package()` de `kavrion-kernel`; usa `cargo xtask uefi` + `initramfs/build.sh` o artefactos locales |
+| `initramfs/init.c` | PID 1 freestanding: cmdline, root/UUID/LABEL/escaneo ext4, montajes, copia de `/etc/resolv.conf` si existe y exec de systemd con `argv` terminado en `NULL` |
+| `initramfs/init.ld` | Layout estático W^X a `0x400000` |
+| `initramfs/build.sh` | Compila `init` y empaqueta `initramfs.cpio` reproducible |
 | `kavrion-kernel.install` | `post_install`/`post_upgrade` llaman al sync; nunca a `mkinitcpio`/`depmod` |
 | `kavrion-kernel-sync` | Ejecuta `x kernel sync` si existe; no falla si `x` falta |
-| `policy/PKGBUILD` | Paquete de datos `arch=(any)`; instala la política y su schema |
+| `policy/PKGBUILD` | Paquete de datos `arch=(any)` para makepkg |
+| `policy/XBUILD` | Receta xpkg equivalente de `kavrion-kernel-policy` |
 | `policy/policy.toml` | Esquema TOML: perfiles, reglas, hooks, acciones y módulos |
-| `tests/check-policy.py` | Valida esquema, acciones, globs, perfiles y sha256 |
-| `tests/sb-sign-test.sh` | Prueba `sb-sign.sh` con un PE mínimo y herramientas locales; omite con aviso si faltan |
-| `tests/run.sh` | Ejecuta las comprobaciones locales, `sb-sign-test.sh` y `makepkg --printsrcinfo` |
-| `kernel.preset` | Plantilla histórica de mkinitcpio; el flujo actual no la usa |
-| `uki.conf` | Plantilla `[UKI]` legada; Kavrion usa KBI y no systemd-stub/ukify |
-| `sb-sign.sh` | Helper manual `keygen`/`sign`/`verify` con `sbsign`/`sbverify`; salida explícita (`--output`/`--in-place`), claves de laboratorio y sin instalación automática |
+| `scripts/XBUILD` | Paquete xpkg `kavrion-scripts` (CLI, fases e instalador) |
+| `scripts/bin/x` | Dispatcher de subcomandos por fichero `x-*.sh` |
+| `scripts/bin/x-kernel-sync.sh` | Construye KBI, staging del initramfs y entrada `systemd-boot` |
+| `scripts/install/system.sh` | Orquesta `config -> hardware -> login -> post-install` |
+| `scripts/install/helpers/pkg.sh` | Backend xpm (con fallback pacman opcional) |
+| `installer/install.sh` | Flujo real: GPT/ESP/ext4, xpm, branding y configuración (os-release, 10-arch, hwdb, systemd patch, getty, NetworkManager opt-in), aprovisionamiento y boot |
+| `installer/configurator.sh` | Recoge opciones en texto/gum y escribe el JSON de instalación |
+| `installer/autoinstall.sh` | Autoinstalación desde `cidata`; exige `kavrion.auto=1`/`xauto=1` en cmdline |
+| `installer/network.sh` | Red Ethernet/WiFi del live y copia de conexiones WiFi al target |
+| `installer/ui.sh` | Interfaz gum con fallback de texto |
+| `installer/packages/*.x86_64` | Listas `core`, `full`, `desktop-{sway,hyprland,niri,kde}` y `virtualization` |
+| `tools/build-packages.sh` | Construye PE+initramfs, `.xp` con xpkg y el repo local `kavrion.db` |
+| `iso/build-iso.sh` | Prepara el perfil y ejecuta `mkarchiso` |
+| `tests/kernel-sync-test.sh` | Prueba KBI y entrada de arranque con ESP falsa |
+| `tests/installer-test.sh` | Prueba el plan `X_DRY=1` y validaciones del instalador |
+| `tests/sb-sign-test.sh` | Prueba `sb-sign.sh` con un PE mínimo y herramientas locales |
+| `tests/run.sh` | Ejecuta todas las comprobaciones locales |
+| `kernel.preset`, `uki.conf` | Plantillas históricas; el flujo actual no las usa |
+| `sb-sign.sh` | Helper manual `keygen`/`sign`/`verify` con `sbsign`/`sbverify` |
 | `rust-toolchain.toml` | Pin de toolchain compartido con el workspace |
-| `README.md` | Resumen, estado, build, instalación y licencia |
-| `docs/README.md` | Índice y estado |
-| `docs/tecnica.md` | Diseño detallado de paquete, política, KBI, Secure Boot, TPM y testing |
-| `docs/kbi-y-secure-boot.md` | KBI, alcance de firma, custodia de claves, inscripción OVMF y smokes QEMU |
-| `docs/tpm2-diseno.md` | Evidencia TPM2 en QEMU y diseño mínimo de kernel (ACPI TPM2, CRB/TIS, medición) |
-| `docs/estructura.md` | Este mapa |
+| `README.md`, `docs/*` | Documentación del repo; `instalador-y-iso.md` cubre el flujo X/Kavrion |
 
-## Flujo
+## Flujos
 
 ```text
 workspace
   cargo xtask uefi --release
+  initramfs/build.sh
         │
-        └── target/x86_64-unknown-uefi/release/kernel-uefi.efi
-                │
-                ▼
-  PKGBUILD build()/package()
-        │
-        ├── /usr/lib/kavrion/kernel/<version>/{kernel.efi,initramfs.cpio}
-        ├── /usr/lib/kavrion/kernel/<version>/{abi,arch,module-abi,pkgbase,version}
-        └── /usr/lib/kavrion/kernel/current -> <version>
+        ├── makepkg/PKGBUILD  -> kavrion-kernel (.pkg.tar.zst)
+        └── tools/build-packages.sh (xpkg)
+                ├── kavrion-kernel .xp
+                ├── kavrion-kernel-policy .xp
+                ├── kavrion-scripts .xp
+                ├── xpm .xp / xpkg .xp
+                └── repo/{kavrion.db,kavrion.files,*.xp}
 
-xpm -S kavrion-kernel kavrion-kernel-policy
+xinstall (installer/install.sh)
         │
-        ├── política: bloquea linux* salvo --force
-        ├── provee linux: dependencias Arch -> kavrion-kernel
-        └── acción kernel-sync -> x kernel sync -> KBI/generación
+        ├── GPT: ESP FAT32 + raíz ext4
+        ├── xpm sync (Arch core/extra + file://repo local)
+        ├── xpm install base + política + kavrion-kernel + scripts + perfil
+        ├── branding Kavrion, hwdb.bin, systemd patch, getty y red opt-in
+        ├── x setup / x setup --user
+        ├── bootctl install (systemd-boot en ESP)
+        └── x kernel sync (KBI + loader/entries/kavrion.conf)
+```
+
+```text
+arranque instalado
+  UEFI -> systemd-boot -> KBI (kernel.efi + .kavrion.initrd)
+       -> initramfs/init: /proc/cmdline root=UUID=...
+       -> monta ext4 raíz RW + pseudo-fs -> chroot -> systemd
 ```
 
 ## Dónde añadir piezas nuevas
@@ -86,42 +143,35 @@ xpm -S kavrion-kernel kavrion-kernel-policy
   se instala en este `PKGBUILD`.
 - Debe instalar en `/usr/lib/kavrion/modules/<kernel-version>/` y declarar
   `provides=('kavrion-module(<nombre>=<version>)')`.
-- La política `kavrion-kernel-policy` decide firma/clave permitida; ver
-  `docs/24` y `docs/25`.
+- La política `kavrion-kernel-policy` decide firma/clave permitida.
 
 ### Un perfil nuevo
 
 - Añade `[profiles.<nombre>]` en `policy/policy.toml`, actualiza
   `[defaults]`/`validate` y el instalador.
 - No dupliques reglas: usa `profiles = [...]` en las existentes.
-- Actualiza `docs/tecnica.md`, `docs/25` y `tests/check-policy.py` si el
-  conjunto de perfiles cambia.
+- Actualiza `docs/tecnica.md`, `docs/instalador-y-iso.md` y
+  `tests/check-policy.py` si el conjunto de perfiles cambia.
 
-### Una acción de transacción
+### Un paquete del instalador o de scripts
 
-- Declara `[[actions]]` con una acción conocida por xpm (`kernel-sync`,
-  `policy-reload`, `module-index`, `boot-sync`).
-- No añadas comandos arbitrarios: xpm rechaza acciones desconocidas.
-- Documenta la implementación en xpm y añade un test de política.
+- Añade un `XBUILD` (y `PKGBUILD` si se quiere compatibilidad makepkg) con el
+  layout bajo `/usr/lib/kavrion` o `/usr/share/kavrion`.
+- Si se instala en el target añade el nombre a `installer/packages/*.x86_64`
+  o a la secuencia de `installer/install.sh`.
+- Actualiza `docs/paquetes.md` y `docs/estructura.md`.
 
 ### Un hook de pacman/mkinitcpio
 
 - No se usa para el kernel. Si algún día se necesita, debe ser un hook propio
   de Kavrion y la política debe permitirlo; los hooks de kernel Arch se
   bloquean.
-- Cualquier hook nuevo se documenta en `docs/tecnica.md` y en `docs/25`.
 
-### KBI
+### KBI y Secure Boot
 
-- El flujo actual es `x kernel sync`: añade la sección `.kavrion` con el
-  initramfs al PE de Kavrion, deja el initramfs de fallback en la ESP y
-  registra la generación. No se usa systemd-stub/ukify.
-- Firma el KBI final, no el PE suelto, si hay Secure Boot: el initramfs
-  externo de la ESP no está cubierto por la firma del PE.
+- `x kernel sync` añade la sección `.kavrion` y escribe la entrada
+  `systemd-boot`. No se usa systemd-stub/ukify.
+- Firma el KBI final, no el PE suelto, si hay Secure Boot.
 - Prueba el arranque con solo el KBI en la ESP (initramfs embebido) y con el
-  fichero externo como fallback. `repos/kernel-tests/qemu/secureboot-smoke.py`
-  cubre la variante OVMF Secure Boot con claves propias; los logs locales van a
-  `cache/sb/logs/`.
-- Para probar TPM2 de firmware usa `repos/kernel-tests/qemu/tpm-smoke.py`; no
-  añadas soporte TPM simulado al kernel: el trabajo mínimo de kernel está en
-  `docs/tpm2-diseno.md`.
+  fichero externo como fallback en `repos/kernel-tests/qemu/secureboot-smoke.py`.
+- `repos/kernel-tests/qemu/tpm-smoke.py` cubre TPM2 con `swtpm`.

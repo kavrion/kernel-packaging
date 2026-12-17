@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Headless tests for the Kavrion KBI builder (x kernel sync).
+# Uses a fake ESP, the real release kernel when available, and never touches
+# the real /boot or /usr/lib/kavrion.
+set -euo pipefail
+
+PKG="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+WORKSPACE="${KAVRION_WORKSPACE:-$(cd "$PKG/../.." && pwd)}"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+FAIL=0
+check() {
+    local desc="$1"
+    shift
+    if "$@"; then
+        printf 'ok - %s\n' "$desc"
+    else
+        printf 'FAIL - %s\n' "$desc"
+        FAIL=1
+    fi
+}
+
+PE_SRC="${X_KERNEL_TEST_PE:-$WORKSPACE/target/x86_64-unknown-uefi/release/kernel-uefi.efi}"
+if [[ ! -f "$PE_SRC" || ! -x "$(command -v objcopy || true)" ]]; then
+    echo "kernel-sync-test: skip (missing PE kernel or objcopy; build with cargo xtask uefi --release)"
+    exit 0
+fi
+
+INITRD="$TMP/initramfs.cpio"
+printf 'kavrion-initramfs-test\n' > "$INITRD"
+
+KAV="$TMP/root/usr/lib/kavrion/kernel"
+KDIR="$KAV/0.1.0-kavrion"
+ESP="$TMP/esp"
+mkdir -p "$KDIR" "$ESP"
+cp -f "$PE_SRC" "$KDIR/kernel.efi"
+cp -f "$INITRD" "$KDIR/initramfs.cpio"
+printf '0.1.0\n' > "$KDIR/version"
+printf 'kavrion-kernel\n' > "$KDIR/pkgbase"
+
+export X_KERNEL_KAVRION_DIR="$KAV"
+export X_KERNEL_ESP_DIR="$ESP"
+export X_KERNEL_SYNC_ALLOW_NONROOT=1
+export X_KERNEL_CMDLINE="root=UUID=test rw"
+
+KBI="$ESP/EFI/Linux/kavrion-0.1.0.efi"
+bash "$PKG/scripts/bin/x-kernel-sync.sh" > "$TMP/sync.out" 2>&1
+check "KBI built without current symlink" test -s "$KBI"
+check "KBI is a PE32+ EFI application" bash -c "file '$KBI' | grep -q 'PE32+ executable for EFI'"
+check "KBI has the .kavrion section" bash -c "objdump -h '$KBI' | grep -q '[.]kavrion '"
+check "KBI is still an EFI application" bash -c "objdump -p '$KBI' | grep -q 'Subsystem[[:space:]]*0000000a'"
+cp -f "$KBI" "$TMP/kbi-inspect.efi"
+objcopy --dump-section .kavrion="$TMP/kbi.initrd" "$TMP/kbi-inspect.efi"
+check ".kavrion matches initramfs.cpio" cmp -s "$INITRD" "$TMP/kbi.initrd"
+check "initramfs staged for the UEFI fallback" cmp -s "$INITRD" "$ESP/EFI/BOOT/initramfs.cpio"
+check "boot entry uses the KBI" grep -q '^efi     /EFI/Linux/kavrion-0.1.0.efi$' "$ESP/loader/entries/kavrion.conf"
+check "boot entry keeps the cmdline" grep -q '^options root=UUID=test rw$' "$ESP/loader/entries/kavrion.conf"
+
+HASH="$(sha256sum "$KBI" | cut -d' ' -f1)"
+bash "$PKG/scripts/bin/x-kernel-sync.sh" > "$TMP/sync2.out" 2>&1
+check "second sync keeps the KBI unchanged" test "$(sha256sum "$KBI" | cut -d' ' -f1)" = "$HASH"
+bash "$PKG/scripts/bin/x-kernel-sync.sh" --dry-run > "$TMP/dry.out" 2>&1
+check "dry-run reports the KBI is up to date" grep -q 'KBI is up to date' "$TMP/dry.out"
+
+check "x kernel list finds the KBI" \
+    bash -c "'$PKG/scripts/bin/x-kernel-list.sh' | grep -q '0.1.0 (KBI:'"
+
+if [[ "$FAIL" -eq 0 ]]; then
+    echo "kernel-sync-test: OK"
+else
+    echo "kernel-sync-test: failures detected"
+    exit 1
+fi

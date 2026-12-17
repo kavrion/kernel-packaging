@@ -1,0 +1,17 @@
+[Unit]
+Description=Kavrion unattended installer
+After=network-online.target
+Wants=network-online.target
+ConditionKernelCommandLine=kavrion.auto=1 xauto=1
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/xinstall
+ExecStartPre=-/bin/mkdir -p /run/cidata
+StandardOutput=ttyS0
+StandardError=ttyS0
+TTYPath=/dev/ttyS0
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
