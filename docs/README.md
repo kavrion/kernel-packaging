@@ -11,7 +11,11 @@ compila con `cargo` y no contiene código de kernel.
 - [`../PKGBUILD`](../PKGBUILD) empaqueta `kavrion-kernel` desde `cargo xtask
   uefi --release` + `initramfs/build.sh` o desde `kernel.efi`/`initramfs.cpio`
   locales. El initramfs oficial es un `/init` freestanding que resuelve
-  `root=`/UUID/LABEL o escanea ext4 y arranca systemd.
+  `root=`/UUID/LABEL o escanea ext4 y arranca systemd; copia
+  `/etc/resolv.conf` desde el initramfs a `/mnt/etc/resolv.conf` antes del
+  chroot (si no existe el archivo del initramfs no pisa el del sistema) y usa
+  un `argv` de 3 entradas con `NULL` final (la falta de terminador causaba
+  `execve rc=-14`).
 - El paquete provee `linux`, conflictúa/reemplaza kernels Arch y instala en
   `/usr/lib/kavrion/kernel/`; **no** instala un `vmlinuz` Linux, no usa
   `/usr/lib/modules/<uname -r>/` y no ejecuta `mkinitcpio`/`depmod`.
@@ -23,14 +27,32 @@ compila con `cargo` y no contiene código de kernel.
   `xpkg` todos los `.xp` (kernel, política, scripts, `xpm`, `xpkg`) y el
   repositorio local `kavrion.db`/`kavrion.files` para xpm.
 - [`../installer/`](../installer/) contiene `xinstall` adaptado a Kavrion:
-  UEFI + GPT (ESP FAT32 + raíz ext4), xpm con Arch + repo local, aprovisionamiento
-  con `x`, y arranque `systemd-boot` + KBI.
+  UEFI + GPT (ESP FAT32 + raíz ext4), xpm con Arch + repo local,
+  aprovisionamiento con `x`, y arranque `systemd-boot` + KBI. `install.sh`
+  aplica branding Kavrion (`/etc/os-release`, `/usr/lib/os-release`,
+  `/etc/issue`), elimina `10-arch`, enmascara `archlinux-keyring-wkd-sync.timer`,
+  parchea systemd a `262.2-1-kavr` y `Detected machine type`,
+  pre-genera/copia `hwdb.bin` y enmascara `systemd-hwdb-update.service`,
+  habilita `getty@tty1`, deshabilita `serial-getty@ttyS0` y deja
+  NetworkManager opt-in con `/etc/NetworkManager/conf.d/10-kavrion-dns.conf`.
+  Los perfiles de paquetes son `core`/`full` con escritorios `sway`/`hyprland`/
+  `niri`/`kde` y virtualización opcional; la autoinstalación exige
+  `kavrion.auto=1`/`xauto=1` y un disco `cidata`.
 - [`../iso/`](../iso/) contiene el perfil `mkarchiso` y `build-iso.sh`; la ISO
-  y la instalación limpia completa desde el medio quedan pendientes de un host
-  con `mkarchiso` y root.
+  queda pendiente de un host con `mkarchiso` y root.
 - [`../tests/run.sh`](../tests/run.sh) valida sintaxis, compila el initramfs,
   ejecuta `kernel-sync-test.sh` y `installer-test.sh`, valida el esquema TOML,
   el sha256, metadatos y guardas de layout.
+- Validación local: `cargo test --workspace`, `cargo fmt --check` y
+  `cargo clippy` (host y UEFI) OK; `tests/run.sh` OK; QEMU/OVMF instalación
+  offline y arranque final hasta `Multi-User System` en ~41 s con 0 unidades
+  fallidas. Con NetworkManager habilitado, `lo`/`eth0` aparecen como connected
+  (externally), `ip a`/`route` responden, `/etc/resolv.conf` tiene
+  `nameserver 10.0.2.3` y HTTP/TCP a `10.0.2.2` funcionan; solo `enosys 467`
+  benigno. Evidencia local: `cache/live-test/target.qcow2` y
+  `cache/live-test/final3-serial.log`. Límites: `ping` falla por falta de
+  sockets ICMP, DNS externo no verificable, LUKS/btrfs fuera del MVP y taint
+  `old-kernel` por `uname` `0.1.0`.
 - [`../kernel.preset`](../kernel.preset) y [`../uki.conf`](../uki.conf) quedan
   como referencia del modelo mkinitcpio anterior; el flujo actual es
   `x kernel sync` (KBI).
@@ -58,7 +80,7 @@ compila con `cargo` y no contiene código de kernel.
 | Documento o fichero | Propósito | Contenido y secciones clave | Cuándo abrirlo |
 |---|---|---|---|
 | [`../README.md`](../README.md) | Índice del repositorio | Enlaces a las páginas de `docs/` | Primera lectura |
-| [`proposito-y-estado.md`](proposito-y-estado.md) | Propósito y estado | Alcance del repo, estado de paquetes y workspace | Primera lectura |
+| [`proposito-y-estado.md`](proposito-y-estado.md) | Propósito y estado | Alcance, estado, validación local, pendientes y workspace | Primera lectura |
 | [`paquetes.md`](paquetes.md) | Paquetes | Metadatos, contenido instalado y política | Para cambiar un paquete |
 | [`build-e-instalacion.md`](build-e-instalacion.md) | Build e instalación | `makepkg`, xpkg/repo local, tarball, tests, `xinstall` e ISO | Para construir o instalar |
 | [`instalador-y-iso.md`](instalador-y-iso.md) | Instalador y live | Initramfs oficial, `scripts/`, `xinstall`, autoinstalación, validación VM y perfil ISO | Para usar o cambiar el instalador |
@@ -66,7 +88,7 @@ compila con `cargo` y no contiene código de kernel.
 | [`tpm2-diseno.md`](tpm2-diseno.md) | TPM2 en Kavrion | Implementación actual, evidencia QEMU y límites | Para revisar TPM2 |
 | [`licencia.md`](licencia.md) | Licencia | Doble licencia y archivos | Distribución |
 | [`../PKGBUILD`](../PKGBUILD) | Receta de `kavrion-kernel` | Metadatos, `provides=('linux')`, `build()`, `package()` | Para cambiar el paquete del kernel |
-| [`../initramfs/init.c`](../initramfs/init.c) | Init oficial | Cmdline, root/UUID/escaneo ext4, montajes y exec de systemd | Para cambiar el arranque temprano |
+| [`../initramfs/init.c`](../initramfs/init.c) | Init oficial | Cmdline, root/UUID/escaneo ext4, montajes, copia de `/etc/resolv.conf` y exec de systemd con `argv` terminado en `NULL` | Para cambiar el arranque temprano |
 | [`../initramfs/build.sh`](../initramfs/build.sh) | Build initramfs | Compila `init` y genera `initramfs.cpio` reproducible | Para regenerar el initramfs |
 | [`../kavrion-kernel.install`](../kavrion-kernel.install) | Fallback de instalación | Sin `mkinitcpio`/`depmod`; llama al sync | Para usar con pacman/makepkg |
 | [`../kavrion-kernel-sync`](../kavrion-kernel-sync) | Sync con `x kernel sync` | Idempotente; no falla si `x` falta | Para KBI |
@@ -95,7 +117,7 @@ compila con `cargo` y no contiene código de kernel.
 |---|---|---|---|
 | Entender metadatos y nombres | `tecnica.md` §2 | `PKGBUILD`, `XBUILD` | `kavrion-kernel`, `provides=('linux')` |
 | Construir paquetes con xpkg | `build-e-instalacion.md` | `tools/build-packages.sh` | Funcional; repo local validado |
-| Instalar el sistema con xinstall | `instalador-y-iso.md` | `installer/` | Instalación limpia en VM + arranque UEFI validados; ISO pendiente |
+| Instalar el sistema con xinstall | `instalador-y-iso.md` | `installer/` | Instalación offline en VM + arranque UEFI (~41 s) validados; ISO y completitud pendientes |
 | Cambiar bloqueos o perfiles | `tecnica.md` §3 | `policy/policy.toml` | Funcional; validado con DBs Arch |
 | Añadir una acción de transacción | `tecnica.md` §3 y §5 | `[[actions]]` | Solo acciones conocidas por xpm |
 | Construir KBI | `tecnica.md` §4 | `x kernel sync` | Implementado; arranque real verificado |
@@ -118,7 +140,21 @@ bash tools/build-packages.sh
 ```
 
 No hay `cargo test` en este repo. El build del kernel requiere el workspace
-(`cargo xtask uefi --release`) o un `kernel.efi` local.
+(`cargo xtask uefi --release`) o un `kernel.efi` local; la validación del
+workspace usa `cargo test --workspace`, `cargo fmt --check` y `cargo clippy`
+(host y UEFI).
+
+## Pendientes obligatorios del propietario
+
+1. Corregir la identidad del kernel: `hostnamectl`/`uname` muestran
+   `Linux 0.1.0`; debe mostrarse Kavrion sin romper la compatibilidad Linux
+   (systemd/glibc/NetworkManager/iproute2).
+2. Disminuir el tiempo de arranque del kernel: medir fases; el total es ~41 s
+   con userspace dominante y el kernel ~0.2-0.25 s.
+3. Garantizar la instalación completa de todo lo que contempla `xinstall`
+   (paquetes, servicios, bootloader, usuario, NetworkManager,
+   perfiles/autoinstall) sin fallos silenciosos y con validación
+   post-instalación.
 
 ## Límites y próximos pasos
 
@@ -132,6 +168,10 @@ No hay `cargo test` en este repo. El build del kernel requiere el workspace
 5. Añadir los smokes de Secure Boot/TPM y del instalador a CI con mirror local
    o herramientas extraídas.
 6. Capa opcional equisdots como paquetes/perfil/sesión.
+
+Limitaciones conocidas: `ping` falla por falta de sockets ICMP; el DNS externo
+no es verificable; LUKS y btrfs están fuera del MVP; y `systemd` marca taint
+`old-kernel` porque `uname` informa `0.1.0` (ligado al pendiente 1).
 
 ## Documentos relacionados
 

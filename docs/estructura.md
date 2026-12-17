@@ -8,7 +8,7 @@ kernel-packaging/
 ├── kavrion-kernel.install    # fallback de instalación (sin mkinitcpio/depmod)
 ├── kavrion-kernel-sync       # sync con x kernel sync (idempotente)
 ├── initramfs/
-│   ├── init.c                # /init genérico (cmdline/UUID/scan ext4)
+│   ├── init.c                # /init freestanding: cmdline/UUID/ext4, resolv.conf, exec argv con NULL
 │   ├── init.ld               # linker script freestanding a 0x400000
 │   └── build.sh              # compila init y genera initramfs.cpio
 ├── policy/
@@ -22,14 +22,14 @@ kernel-packaging/
 │   ├── skel/                 # semillas de /etc/skel
 │   └── etc/                  # overlay /etc documentado
 ├── installer/
-│   ├── xinstall              # entrada del instalador live
-│   ├── installer.sh          # flujo interactivo
-│   ├── autoinstall.sh        # autoinstalación por cidata
-│   ├── configurator.sh       # configuración guiada (JSON)
-│   ├── install.sh            # partición, xpm, configuración, boot
-│   ├── network.sh            # red Ethernet/WiFi
+│   ├── xinstall              # entrada live: autoinstall o installer.sh
+│   ├── installer.sh          # flujo interactivo (red -> configurador -> install.sh)
+│   ├── autoinstall.sh        # autoinstalación por cidata y kavrion.auto=1/xauto=1
+│   ├── configurator.sh       # configuración guiada de texto/gum; escribe JSON
+│   ├── install.sh            # partición, xpm, branding/config, aprovisionamiento, boot
+│   ├── network.sh            # red Ethernet/WiFi del live y persistencia WiFi
 │   ├── ui.sh                 # gum o fallback de texto
-│   ├── packages/             # listas core/full/desktop/virtualización
+│   ├── packages/             # listas core/full/desktop-{sway,hyprland,niri,kde}/virtualización
 │   └── kavrion-autoinstall.service
 ├── tools/
 │   └── build-packages.sh     # xpkg + repositorio local kavrion.db
@@ -53,10 +53,14 @@ kernel-packaging/
 ├── LICENSE, NOTICE, COMMERCIAL.md, README.md
 └── docs/
     ├── README.md
+    ├── proposito-y-estado.md # propósito, estado, validación y pendientes
+    ├── paquetes.md           # metadatos y contenido de los paquetes
+    ├── build-e-instalacion.md # build, tarball, instalación e ISO
     ├── tecnica.md
     ├── instalador-y-iso.md   # xinstall, scripts, xpkg/repo local e ISO
     ├── kbi-y-secure-boot.md  # KBI, claves, OVMF y smokes SB/TPM
     ├── tpm2-diseno.md        # TPM2 en kernel (actualizado) y límites
+    ├── licencia.md
     └── estructura.md
 ```
 
@@ -68,7 +72,7 @@ workspace de Cargo de la raíz.
 | Archivo | Responsabilidad |
 |---|---|
 | `PKGBUILD` | Metadatos, dependencias, `build()` y `package()` de `kavrion-kernel`; usa `cargo xtask uefi` + `initramfs/build.sh` o artefactos locales |
-| `initramfs/init.c` | PID 1 freestanding: cmdline, root/UUID/LABEL/escaneo ext4, montajes y exec de systemd |
+| `initramfs/init.c` | PID 1 freestanding: cmdline, root/UUID/LABEL/escaneo ext4, montajes, copia de `/etc/resolv.conf` si existe y exec de systemd con `argv` terminado en `NULL` |
 | `initramfs/init.ld` | Layout estático W^X a `0x400000` |
 | `initramfs/build.sh` | Compila `init` y empaqueta `initramfs.cpio` reproducible |
 | `kavrion-kernel.install` | `post_install`/`post_upgrade` llaman al sync; nunca a `mkinitcpio`/`depmod` |
@@ -81,10 +85,12 @@ workspace de Cargo de la raíz.
 | `scripts/bin/x-kernel-sync.sh` | Construye KBI, staging del initramfs y entrada `systemd-boot` |
 | `scripts/install/system.sh` | Orquesta `config -> hardware -> login -> post-install` |
 | `scripts/install/helpers/pkg.sh` | Backend xpm (con fallback pacman opcional) |
-| `installer/install.sh` | Flujo real: GPT/ESP/ext4, xpm, configuración, aprovisionamiento y boot |
-| `installer/configurator.sh` | Recoge opciones y escribe el JSON de instalación |
-| `installer/autoinstall.sh` | Autoinstalación desde `cidata` activada por cmdline |
-| `installer/packages/*.x86_64` | Listas de paquetes por perfil/escritorio/virtualización |
+| `installer/install.sh` | Flujo real: GPT/ESP/ext4, xpm, branding y configuración (os-release, 10-arch, hwdb, systemd patch, getty, NetworkManager opt-in), aprovisionamiento y boot |
+| `installer/configurator.sh` | Recoge opciones en texto/gum y escribe el JSON de instalación |
+| `installer/autoinstall.sh` | Autoinstalación desde `cidata`; exige `kavrion.auto=1`/`xauto=1` en cmdline |
+| `installer/network.sh` | Red Ethernet/WiFi del live y copia de conexiones WiFi al target |
+| `installer/ui.sh` | Interfaz gum con fallback de texto |
+| `installer/packages/*.x86_64` | Listas `core`, `full`, `desktop-{sway,hyprland,niri,kde}` y `virtualization` |
 | `tools/build-packages.sh` | Construye PE+initramfs, `.xp` con xpkg y el repo local `kavrion.db` |
 | `iso/build-iso.sh` | Prepara el perfil y ejecuta `mkarchiso` |
 | `tests/kernel-sync-test.sh` | Prueba KBI y entrada de arranque con ESP falsa |
@@ -116,6 +122,7 @@ xinstall (installer/install.sh)
         ├── GPT: ESP FAT32 + raíz ext4
         ├── xpm sync (Arch core/extra + file://repo local)
         ├── xpm install base + política + kavrion-kernel + scripts + perfil
+        ├── branding Kavrion, hwdb.bin, systemd patch, getty y red opt-in
         ├── x setup / x setup --user
         ├── bootctl install (systemd-boot en ESP)
         └── x kernel sync (KBI + loader/entries/kavrion.conf)

@@ -50,7 +50,8 @@ Paquete `arch=(any)`, sin dependencias duras ni scriptlets. Instala:
 Se empaqueta con `policy/PKGBUILD` (makepkg) o `policy/XBUILD` (xpkg). La
 política define perfiles `kavrion` y `arch-compat`, bloquea kernels Arch salvo
 `--force`, protege los paquetes `kavrion-kernel*`, avisa sobre DKMS y declara
-acciones integradas (`kernel-sync`, `policy-reload`, `module-index`).
+acciones integradas (`kernel-sync`, `policy-reload`, `module-index`,
+`boot-sync`).
 
 ### kavrion-scripts
 

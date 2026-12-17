@@ -40,6 +40,9 @@ instala en `/usr/lib/modules` ni llama a `mkinitcpio`/`depmod`, y ejecuta
 `tests/sb-sign-test.sh` (que omite las pruebas de firma con aviso si faltan
 `sbsign`/`sbverify`/`openssl`).
 
+Validación local del workspace y del empaquetado: `cargo test --workspace`,
+`cargo fmt --check` y `cargo clippy` (host y UEFI) OK; `tests/run.sh` OK.
+
 ## Empaquetado con xpkg y repositorio local
 
 ```bash
@@ -101,18 +104,52 @@ El `PKGBUILD` actual sigue detectando el workspace en `../..` o usando
 ### Con el instalador (`xinstall`)
 
 En el medio live (perfil `iso/`), ejecutar `xinstall` o arrancar con
-`kavrion.auto=1` y un disco `cidata` con `x-install.json`. El instalador:
+`kavrion.auto=1` (`xauto=1`) y un disco `cidata` con `x-install.json` (o
+`kavrion-install.json`, con `x-install.env` opcional). El instalador:
 
 - exige UEFI y crea GPT (ESP FAT32 + raíz ext4) o reutiliza el ESP en
   dualboot;
 - sincroniza Arch `core`/`extra` y el repositorio local `kavrion` con xpm;
 - instala `base`, la política, `kavrion-kernel`, `kavrion-scripts`, `xpm`,
-  `xpkg` y el perfil de paquetes elegido;
-- configura el sistema, ejecuta `x setup` y `x setup --user`, instala
-  `systemd-boot`, escribe `/etc/kernel/cmdline` y ejecuta `x kernel sync`.
+  `xpkg` y las listas del perfil (`core`/`full`) y escritorio/virtualización
+  elegidos;
+- aplica branding Kavrion (`/etc/os-release`, `/usr/lib/os-release`,
+  `/etc/issue`), elimina el generador `10-arch`, enmascara
+  `archlinux-keyring-wkd-sync.timer`, parchea systemd a `262.2-1-kavr` y
+  `Detected machine type`, pre-genera/copia `hwdb.bin` y enmascara
+  `systemd-hwdb-update.service`, habilita `getty@tty1`, deshabilita
+  `serial-getty@ttyS0` y escribe
+  `/etc/NetworkManager/conf.d/10-kavrion-dns.conf` (`dns=default`,
+  `rc-manager=file`); NetworkManager sigue opt-in
+  (`KAVRION_ENABLE_NETWORKMANAGER=1`); no hay instrumentación de debug;
+- configura el resto del sistema, ejecuta `x setup` y `x setup --user`,
+  instala `systemd-boot`, escribe `/etc/kernel/cmdline` y ejecuta
+  `x kernel sync`.
 
 Solo modo UEFI y raíz ext4; LUKS y btrfs no están soportados por el kernel
 Kavrion actual. Detalle en [instalador-y-iso.md](instalador-y-iso.md).
+
+Validación local en QEMU/OVMF: instalación offline completa con
+`KAVRION_INSTALL_DONE` y arranque final del disco instalado hasta
+`Reached target Multi-User System` en ~41 s, con 0 unidades fallidas. Con
+NetworkManager habilitado, `lo`/`eth0` aparecen como connected (externally),
+`ip a`/`route` responden, `/etc/resolv.conf` tiene `nameserver 10.0.2.3` y
+HTTP/TCP a `10.0.2.2` funcionan; solo aparece `enosys 467` benigno. Evidencia
+local: `cache/live-test/target.qcow2` y `cache/live-test/final3-serial.log`.
+Limitaciones: `ping` falla por falta de sockets ICMP, DNS externo no
+verificable, LUKS/btrfs fuera del MVP y taint `old-kernel` por `uname` `0.1.0`.
+
+Pendientes obligatorios del propietario:
+
+1. Corregir la identidad del kernel: `hostnamectl`/`uname` muestran
+   `Linux 0.1.0`; debe mostrarse Kavrion sin romper la compatibilidad Linux
+   (systemd/glibc/NetworkManager/iproute2).
+2. Disminuir el tiempo de arranque del kernel: medir fases; el total es ~41 s
+   con userspace dominante y el kernel ~0.2-0.25 s.
+3. Garantizar la instalación completa de todo lo que contempla `xinstall`
+   (paquetes, servicios, bootloader, usuario, NetworkManager,
+   perfiles/autoinstall) sin fallos silenciosos y con validación
+   post-instalación.
 
 ### Con xpm sobre un sistema existente
 

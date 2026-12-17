@@ -12,7 +12,10 @@ siguiente oleada: [tpm2-diseno.md](tpm2-diseno.md).
 - El stub (`repos/kernel/src/bin/uefi.rs`) prefiere esa sección embebida y, si
   no existe, cae al fichero `EFI/BOOT/initramfs.cpio` de la ESP. También lee
   `LoadOptions` (cmdline de `systemd-boot`/UEFI) y la pasa al kernel, que la
-  publica en `/proc/cmdline`; el init usa `root=UUID=...` para montar la raíz.
+  publica en `/proc/cmdline`; el init usa `root=UUID=...` para montar la raíz,
+  copia `/etc/resolv.conf` desde el initramfs a `/mnt/etc/resolv.conf` si
+  existe (sin pisar el del sistema si falta) y ejecuta systemd con un `argv`
+  de 3 entradas y `NULL` final.
 - `x kernel sync` escribe `<ESP>/loader/entries/kavrion.conf` con `efi` +
   `options` y crea `loader.conf` si falta. El port Kavrion de `scripts/` no
   incluye `xgen`; las generaciones/rollback quedan como integración futura.
