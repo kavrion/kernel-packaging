@@ -1,0 +1,14 @@
+# Start the Kavrion installer on tty1 unless an automation mode is active.
+if [[ -x /root/.automated_script.sh ]]; then
+    /root/.automated_script.sh
+fi
+if grep -Fqa 'kavrion.auto=1' /proc/cmdline || grep -Fqa 'xauto=1' /proc/cmdline; then
+    exit 0
+fi
+if grep -Fqa 'kavrion.no_tui=1' /proc/cmdline; then
+    exit 0
+fi
+if [ "$(tty 2>/dev/null)" = "/dev/tty1" ] && [ -x /usr/bin/xinstall ] && [ ! -e /run/kavrion-installer.started ]; then
+    : > /run/kavrion-installer.started
+    exec /usr/bin/xinstall
+fi

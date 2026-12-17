@@ -19,6 +19,7 @@ file_permissions=(
   ["/etc/shadow"]="0:0:400"
   ["/root"]="0:0:750"
   ["/root/.automated_script.sh"]="0:0:755"
+  ["/root/.bash_profile"]="0:0:644"
   ["/root/.zlogin"]="0:0:755"
   ["/usr/bin/xinstall"]="0:0:755"
 )

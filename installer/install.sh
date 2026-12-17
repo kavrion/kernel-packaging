@@ -15,12 +15,14 @@ umask 022
 #   KAVRION_ARCH_REPO_URL  file:///https:// Arch repository URL (offline/tests)
 #   KAVRION_OFFLINE=1 skip the online network check
 #   X_KAVRION_INSECURE=1 allow sig_level=never when no keyring exists
-#   KAVRION_ENABLE_NETWORKMANAGER=1 enable NetworkManager on first boot
-#     (opt-in until the Kavrion netlink route implementation is validated)
+#   KAVRION_ENABLE_NETWORKMANAGER=0|1 override NetworkManager enablement
+#     (default: enabled; the JSON "networkmanager" field also selects it)
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$DIR/ui.sh"
 source "$DIR/network.sh"
+source "$DIR/validate.sh"
+INSTALLER_DIR="$DIR"
 
 JSON="${X_INSTALL_JSON:-/tmp/x-install.json}"
 DRY="${X_DRY:-0}"
@@ -43,7 +45,11 @@ warn() { printf 'warning: %s\n' "$*" | tee -a "$LOG" >&2; }
 die() { printf 'error: %s\n' "$*" | tee -a "$LOG" >&2; exit 1; }
 
 jget() {
-    sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" "$JSON"
+    if command -v jq >/dev/null 2>&1; then
+        jq -r --arg key "$1" '.[$key] // empty' "$JSON" 2>/dev/null | head -1
+    else
+        sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$JSON" | head -1
+    fi
 }
 
 [[ -f "$JSON" ]] || die "$JSON does not exist (run the configurator)"
@@ -65,6 +71,16 @@ KERNEL="$(jget kernel)"; KERNEL="${KERNEL:-kavrion-kernel}"
 BOOT="$(jget bootloader)"; BOOT="${BOOT:-systemd-boot}"
 ENC="$(jget encryption)"; ENC="${ENC:-no}"
 VIRT="$(jget virtualization)"; VIRT="${VIRT:-no}"
+NETWORKMANAGER="$(jget networkmanager)"
+if [[ -n "${KAVRION_ENABLE_NETWORKMANAGER:-}" ]]; then
+    NETWORKMANAGER="$KAVRION_ENABLE_NETWORKMANAGER"
+fi
+NETWORKMANAGER="${NETWORKMANAGER:-yes}"
+case "${NETWORKMANAGER,,}" in
+    yes|1|true|on) ENABLE_NM=1 ;;
+    no|0|false|off) ENABLE_NM=0 ;;
+    *) die "invalid networkmanager value '$NETWORKMANAGER' (use yes/no)" ;;
+esac
 MODE="$(jget mode)"; MODE="${MODE:-wipe}"
 ESP_SIZE="$(jget esp_size)"; ESP_SIZE="${ESP_SIZE:-2}"
 MIN_SIZE="$(jget min_size)"; MIN_SIZE="${MIN_SIZE:-8}"
@@ -99,6 +115,11 @@ if [[ "$DRY" == "1" ]]; then
     echo "  user:       $USER"
     echo "  locale/key: $LOCALE / $KEYMAP / $TIMEZONE"
     echo "  profile:    $PROFILE  desktop: $DESKTOP  virt: $VIRT"
+    if [[ "$ENABLE_NM" == "1" ]]; then
+        echo "  network:    NetworkManager enabled"
+    else
+        echo "  network:    NetworkManager masked"
+    fi
     echo "  package:    xpm (Arch mirrors + Kavrion repo $KAVRION_REPO_DIR)"
     echo "  kernel:     $KERNEL (systemd-boot + KBI)"
     echo "  extra args: ${KERNEL_PARAMS:-none}"
@@ -168,13 +189,26 @@ bind_pseudo() {
 
 unbind_pseudo() {
     [[ "$PSEUDO_MOUNTED" == "1" ]] || return 0
-    local p
+    local p tries failed=0
     for p in run sys proc dev; do
-        if mountpoint -q "$MNT/$p"; then
-            umount -R "$MNT/$p" 2>/dev/null || umount -Rl "$MNT/$p" 2>/dev/null || true
-        fi
+        tries=0
+        while mountpoint -q "$MNT/$p"; do
+            if umount -R "$MNT/$p" 2>/dev/null; then
+                break
+            fi
+            tries=$((tries + 1))
+            if (( tries >= 5 )); then
+                if umount -Rl "$MNT/$p" 2>/dev/null; then
+                    break
+                fi
+                failed=1
+                break
+            fi
+            sleep 0.2
+        done
     done
     PSEUDO_MOUNTED=0
+    return "$failed"
 }
 
 write_xpm_conf() {
@@ -270,6 +304,22 @@ xpm_install() {
         --scriptlets="$flag" --no-alpm-hooks install --needed "$@"
 }
 
+reread_partitions() {
+    local disk="$1"
+    partprobe "$disk" >/dev/null 2>&1 || blockdev --rereadpt "$disk" >/dev/null 2>&1 || true
+    udevadm settle 2>/dev/null || sleep 1
+}
+
+wait_for_block() {
+    local dev="$1" tries=0
+    while (( tries < 50 )); do
+        [[ -b "$dev" ]] && return 0
+        sleep 0.1
+        tries=$((tries + 1))
+    done
+    return 1
+}
+
 prepare_disk() {
     if [[ -n "$LIVE" && "$DISK" == "$LIVE" ]]; then
         die "the selected disk contains the running live medium"
@@ -294,18 +344,41 @@ prepare_disk() {
         ssz="$(blockdev --getss "$DISK" 2>/dev/null || echo 512)"
         free_gib=$(( (end - start + 1) * ssz / 1024 / 1024 / 1024 ))
         (( free_gib >= MIN_SIZE )) || die "free region is ${free_gib} GiB, need at least ${MIN_SIZE} GiB"
+        local -A before=()
+        local dev
+        while read -r dev; do
+            [[ -n "$dev" ]] && before["$dev"]=1
+        done < <(lsblk -ln -o PATH "$DISK" 2>/dev/null)
         sgdisk -n "0:${start}:${end}" -t 0:8300 "$DISK"
-        partprobe "$DISK" || true
-        udevadm settle 2>/dev/null || sleep 2
-        ROOTP="$(lsblk -ln -o PATH,PARTN "$DISK" | sort -k2 -n | tail -1 | awk '{print $1}')"
+        reread_partitions "$DISK"
+        ROOTP=""
+        local tries=0
+        while (( tries < 50 )) && [[ -z "$ROOTP" ]]; do
+            local -a added=()
+            local -A seen=()
+            while read -r dev; do
+                [[ -z "$dev" || "$dev" == "$DISK" ]] && continue
+                [[ -n "${before[$dev]:-}" || -n "${seen[$dev]:-}" ]] && continue
+                seen["$dev"]=1
+                added+=("$dev")
+            done < <(lsblk -ln -o PATH "$DISK" 2>/dev/null)
+            if (( ${#added[@]} == 1 )) && [[ -b "${added[0]}" ]]; then
+                ROOTP="${added[0]}"
+                break
+            fi
+            sleep 0.1
+            tries=$((tries + 1))
+        done
+        [[ -b "$ROOTP" ]] || die "new dualboot root partition did not appear on $DISK"
         echo "   reusing ESP $EFI; root partition $ROOTP (~${free_gib} GiB free)"
     else
         sgdisk --zap-all "$DISK"
         sgdisk -n 1:0:+"${ESP_SIZE}G" -t 1:ef00 -n 2:0:0 -t 2:8300 "$DISK"
-        partprobe "$DISK" || true
-        udevadm settle 2>/dev/null || sleep 2
+        reread_partitions "$DISK"
         EFI="$(partdev "$DISK")1"
         ROOTP="$(partdev "$DISK")2"
+        wait_for_block "$EFI" || die "ESP partition device not found ($EFI)"
+        wait_for_block "$ROOTP" || die "root partition device not found ($ROOTP)"
         mkfs.vfat -F32 "$EFI" >/dev/null
     fi
     [[ -b "$EFI" && -b "$ROOTP" ]] || die "partition devices not found ($EFI, $ROOTP)"
@@ -335,33 +408,36 @@ install_packages() {
     mkdir -p "$MNT/etc/kavrion"
     printf 'kavrion\n' > "$MNT/etc/kavrion/profile"
 
-    local optional_tools=()
-    if XPM_KAVRION=0 "$XPM_BIN" --config "$XPM_CONF" --no-confirm --no-color info xpm >/dev/null 2>&1; then
-        optional_tools+=(xpm)
-        if XPM_KAVRION=0 "$XPM_BIN" --config "$XPM_CONF" --no-confirm --no-color info xpkg >/dev/null 2>&1; then
-            optional_tools+=(xpkg)
+    local tools=(xpm xpkg) tool
+    for tool in "${tools[@]}"; do
+        if ! XPM_KAVRION=0 "$XPM_BIN" --config "$XPM_CONF" --no-confirm --no-color info "$tool" >/dev/null 2>&1; then
+            die "package '$tool' is missing from the local Kavrion repository"
         fi
-    else
-        warn "xpm/xpkg packages are not in the Kavrion repo; target will lack the package tools"
-    fi
-    if (( ${#optional_tools[@]} > 0 )); then
-        xpm_install auto "${optional_tools[@]}"
-    fi
+    done
+    xpm_install auto "${tools[@]}"
     xpm_install skip kavrion-kernel kavrion-scripts
 
     local kdir version_dir
     kdir="$MNT/usr/lib/kavrion/kernel"
-    if [[ -d "$kdir" ]]; then
-        version_dir="$(find "$kdir" -mindepth 1 -maxdepth 1 -type d -name '*-kavrion' -printf '%f\n' | head -1 || true)"
-        if [[ -n "$version_dir" ]]; then
-            ln -sfn "$version_dir" "$kdir/current"
-        fi
-    fi
+    [[ -d "$kdir" ]] || die "kavrion-kernel package did not create $kdir"
+    version_dir="$(find "$kdir" -mindepth 1 -maxdepth 1 -type d -name '*-kavrion' -printf '%f\n' | head -1 || true)"
+    [[ -n "$version_dir" ]] || die "kavrion-kernel package installed no <version>-kavrion directory"
+    ln -sfn "$version_dir" "$kdir/current"
 
+    local -a lists=("$DIR/packages/core.x86_64")
+    if [[ "$PROFILE" == "full" ]]; then
+        lists+=("$DIR/packages/full.x86_64")
+    fi
+    if [[ "$DESKTOP" != "none" ]]; then
+        lists+=("$DIR/packages/desktop-$DESKTOP.x86_64")
+    fi
+    if [[ "$VIRT" == "yes" ]]; then
+        lists+=("$DIR/packages/virtualization.x86_64")
+    fi
     local -a pkgs=()
     local f
-    for f in "$DIR/packages/core.x86_64"; do
-        [[ -f "$f" ]] || continue
+    for f in "${lists[@]}"; do
+        [[ -f "$f" ]] || die "missing package list $f"
         while IFS= read -r line; do
             line="${line%%#*}"
             for token in $line; do
@@ -369,30 +445,6 @@ install_packages() {
             done
         done < "$f"
     done
-    if [[ "$PROFILE" == "full" && -f "$DIR/packages/full.x86_64" ]]; then
-        while IFS= read -r line; do
-            line="${line%%#*}"
-            for token in $line; do
-                [[ -n "$token" ]] && pkgs+=("$token")
-            done
-        done < "$DIR/packages/full.x86_64"
-    fi
-    if [[ "$DESKTOP" != "none" && -f "$DIR/packages/desktop-$DESKTOP.x86_64" ]]; then
-        while IFS= read -r line; do
-            line="${line%%#*}"
-            for token in $line; do
-                [[ -n "$token" ]] && pkgs+=("$token")
-            done
-        done < "$DIR/packages/desktop-$DESKTOP.x86_64"
-    fi
-    if [[ "$VIRT" == "yes" && -f "$DIR/packages/virtualization.x86_64" ]]; then
-        while IFS= read -r line; do
-            line="${line%%#*}"
-            for token in $line; do
-                [[ -n "$token" ]] && pkgs+=("$token")
-            done
-        done < "$DIR/packages/virtualization.x86_64"
-    fi
     mapfile -t pkgs < <(printf '%s\n' "${pkgs[@]}" | awk 'NF && !seen[$0]++')
     if (( ${#pkgs[@]} > 0 )); then
         echo "== xpm install profile packages (${#pkgs[@]})" | tee -a "$LOG"
@@ -402,20 +454,21 @@ install_packages() {
     rm -f "$MNT/var/lib/xpm/transaction.lock" 2>/dev/null || true
     arch-chroot "$MNT" ldconfig
     arch-chroot "$MNT" systemd-sysusers
-    arch-chroot "$MNT" systemd-tmpfiles --create || true
-    arch-chroot "$MNT" systemd-machine-id-setup || true
-    arch-chroot "$MNT" systemd-hwdb update || true
+    arch-chroot "$MNT" systemd-tmpfiles --create
+    arch-chroot "$MNT" systemd-machine-id-setup
+    arch-chroot "$MNT" systemd-hwdb update
     # Generate the hardware database during installation (with the live
     # kernel) and mask the first-boot rebuild: the Kavrion kernel does not
     # complete systemd-hwdb update within systemd's 90 s timeout yet, and
     # /etc is newer than /usr after installation so the unit would rerun.
-    if [[ ! -f "$MNT/etc/udev/hwdb.bin" && -f "$MNT/usr/lib/udev/hwdb.bin" ]]; then
+    if [[ ! -s "$MNT/etc/udev/hwdb.bin" ]]; then
+        [[ -s "$MNT/usr/lib/udev/hwdb.bin" ]] || die "systemd-hwdb update produced no hwdb.bin"
         install -Dm644 "$MNT/usr/lib/udev/hwdb.bin" "$MNT/etc/udev/hwdb.bin"
     fi
-    arch-chroot "$MNT" systemctl mask systemd-hwdb-update.service >/dev/null 2>&1 || true
-    arch-chroot "$MNT" journalctl --update-catalog >/dev/null 2>&1 || true
+    arch-chroot "$MNT" systemctl mask systemd-hwdb-update.service >/dev/null
+    arch-chroot "$MNT" journalctl --update-catalog >/dev/null
     if arch-chroot "$MNT" test -x /usr/bin/update-ca-trust; then
-        arch-chroot "$MNT" update-ca-trust || true
+        arch-chroot "$MNT" update-ca-trust
     fi
 
     # Persist a small local Kavrion repository for offline kernel upgrades.
@@ -423,13 +476,16 @@ install_packages() {
     if [[ "${KAVRION_COPY_REPO:-1}" == "1" ]]; then
         local repo_size_mb
         repo_size_mb="$(du -sm "$KAVRION_REPO_DIR" | awk '{print $1}')"
-        if (( repo_size_mb <= 128 )); then
-            mkdir -p "$MNT/var/lib/kavrion/repo"
-            cp -a "$KAVRION_REPO_DIR/." "$MNT/var/lib/kavrion/repo/"
-            target_repo_url="file:///var/lib/kavrion/repo"
-        else
-            warn "local Kavrion repo is ${repo_size_mb} MiB; not copied into the target"
-        fi
+        (( repo_size_mb <= 512 )) || \
+            die "local Kavrion repo is ${repo_size_mb} MiB (limit 512 MiB); set KAVRION_COPY_REPO=0 to skip"
+        rm -rf "$MNT/var/lib/kavrion/repo"
+        mkdir -p "$MNT/var/lib/kavrion/repo"
+        cp -a "$KAVRION_REPO_DIR/." "$MNT/var/lib/kavrion/repo/"
+        [[ -f "$MNT/var/lib/kavrion/repo/kavrion.db" ]] || \
+            die "copied Kavrion repository is missing kavrion.db"
+        target_repo_url="file:///var/lib/kavrion/repo"
+    else
+        warn "local Kavrion repository not copied (KAVRION_COPY_REPO=0)"
     fi
     write_xpm_conf /tmp/kavrion-target-xpm.conf "/" "/var/cache/xpm/pkg" \
         "$target_repo_url" "$SIG_LEVEL"
@@ -442,10 +498,8 @@ configure_system() {
     [[ -n "$root_uuid" ]] || die "could not read root UUID"
     CMDLINE="root=UUID=$root_uuid rw"
     [[ -n "$KERNEL_PARAMS" ]] && CMDLINE="$CMDLINE $KERNEL_PARAMS"
-    printf '%s\n' "$CMDLINE" > "$MNT/etc/kernel/cmdline" 2>/dev/null || {
-        mkdir -p "$MNT/etc/kernel"
-        printf '%s\n' "$CMDLINE" > "$MNT/etc/kernel/cmdline"
-    }
+    mkdir -p "$MNT/etc/kernel"
+    printf '%s\n' "$CMDLINE" > "$MNT/etc/kernel/cmdline"
 
     # kavrion-init mounts the ext4 root directly and systemd-boot reads the ESP
     # at boot; the Kavrion kernel has no vfat driver, so /boot must not be in
@@ -454,12 +508,15 @@ configure_system() {
 # Root is mounted by kavrion-init; the ESP is read by the firmware/systemd-boot.
 tmpfs /tmp tmpfs defaults,noatime,mode=1777 0 0
 EOF
+    arch-chroot "$MNT" test -f "/usr/share/zoneinfo/$TIMEZONE" || \
+        die "unknown timezone '$TIMEZONE' (missing in target zoneinfo)"
     arch-chroot "$MNT" ln -sf "/usr/share/zoneinfo/$TIMEZONE" /etc/localtime
-    if arch-chroot "$MNT" test -f /etc/locale.gen; then
-        arch-chroot "$MNT" bash -c \
-            "sed -i 's/^#[[:space:]]*${LOCALE}[[:space:]]/${LOCALE} /' /etc/locale.gen && locale-gen >/dev/null" || \
-            warn "locale-gen failed for $LOCALE"
-    fi
+    arch-chroot "$MNT" test -f /etc/locale.gen || die "target /etc/locale.gen is missing"
+    local locale_pattern="${LOCALE//./\\.}"
+    arch-chroot "$MNT" bash -c \
+        "sed -i 's/^#[[:space:]]*${LOCALE}[[:space:]]/${LOCALE} /' /etc/locale.gen && \
+         grep -Eq '^${locale_pattern}[[:space:]]' /etc/locale.gen && locale-gen >/dev/null" || \
+        die "locale-gen failed or locale '$LOCALE' is unavailable"
     printf 'LANG=%s\n' "$LOCALE" > "$MNT/etc/locale.conf"
     printf 'KEYMAP=%s\n' "$KEYMAP" > "$MNT/etc/vconsole.conf"
     printf '%s\n' "$HOST" > "$MNT/etc/hostname"
@@ -487,17 +544,28 @@ EOF
 
     local shell=/usr/bin/zsh
     arch-chroot "$MNT" test -x "$shell" || shell=/bin/bash
-    if ! arch-chroot "$MNT" id -u "$USER" >/dev/null 2>&1; then
+    TARGET_SHELL="$shell"
+    if arch-chroot "$MNT" id -u "$USER" >/dev/null 2>&1; then
+        arch-chroot "$MNT" usermod -s "$shell" -aG wheel "$USER"
+    else
         arch-chroot "$MNT" useradd -m -G wheel -s "$shell" "$USER"
     fi
     printf '%s:%s\n' "$USER" "$PASS" | arch-chroot "$MNT" chpasswd
-    if [[ -f "$MNT/etc/sudoers" ]]; then
-        sed -i 's/^# %wheel ALL=(ALL:ALL) ALL/%wheel ALL=(ALL:ALL) ALL/' "$MNT/etc/sudoers"
+    [[ -f "$MNT/etc/sudoers" ]] || die "target /etc/sudoers is missing (sudo package not installed)"
+    sed -i 's/^# %wheel ALL=(ALL:ALL) ALL/%wheel ALL=(ALL:ALL) ALL/' "$MNT/etc/sudoers"
+    if ! grep -Eq '^[[:space:]]*%wheel[[:space:]]+ALL=\(ALL(:ALL)?\)[[:space:]]+ALL' "$MNT/etc/sudoers"; then
+        mkdir -p "$MNT/etc/sudoers.d"
+        printf '%%wheel ALL=(ALL:ALL) ALL\n' > "$MNT/etc/sudoers.d/10-wheel"
+        chmod 0440 "$MNT/etc/sudoers.d/10-wheel"
     fi
+    arch-chroot "$MNT" visudo -cf /etc/sudoers >/dev/null || die "sudoers validation failed"
     local grp
     for grp in video render input audio; do
-        arch-chroot "$MNT" getent group "$grp" >/dev/null 2>&1 && \
-            arch-chroot "$MNT" usermod -aG "$grp" "$USER" || true
+        if arch-chroot "$MNT" getent group "$grp" >/dev/null 2>&1; then
+            arch-chroot "$MNT" usermod -aG "$grp" "$USER"
+        else
+            warn "group '$grp' is not present in the target; skipping membership"
+        fi
     done
     if [[ "$VIRT" == "yes" ]]; then
         arch-chroot "$MNT" groupadd -f kvm
@@ -506,74 +574,88 @@ EOF
     fi
 
     rm -f "$MNT/usr/lib/systemd/system-environment-generators/10-arch"
-    arch-chroot "$MNT" systemctl mask archlinux-keyring-wkd-sync.timer >/dev/null 2>&1 || true
-    if [[ -f "$MNT/usr/lib/systemd/systemd" ]]; then
-        sed -i 's/262\.2-1-arch/262.2-1-kavr/g' "$MNT/usr/lib/systemd/systemd" || true
-        sed -i 's/Detected architecture /Detected machine type /g' "$MNT/usr/lib/systemd/systemd" || true
-    fi
+    arch-chroot "$MNT" systemctl mask archlinux-keyring-wkd-sync.timer >/dev/null
+    [[ -f "$MNT/usr/lib/systemd/systemd" ]] || die "target systemd binary is missing"
+    sed -i 's/262\.2-1-arch/262.2-1-kavr/g' "$MNT/usr/lib/systemd/systemd"
+    sed -i 's/Detected architecture /Detected machine type /g' "$MNT/usr/lib/systemd/systemd"
+    grep -aq '262.2-1-kavr' "$MNT/usr/lib/systemd/systemd" || die "systemd version patch did not apply"
+    grep -aq 'Detected machine type' "$MNT/usr/lib/systemd/systemd" || die "systemd machine text patch did not apply"
     mkdir -p "$MNT/etc/NetworkManager/conf.d"
     cat > "$MNT/etc/NetworkManager/conf.d/10-kavrion-dns.conf" <<'EOF'
 [main]
 dns=default
 rc-manager=file
 EOF
-    if [[ "${KAVRION_ENABLE_NETWORKMANAGER:-0}" == "1" ]]; then
-        arch-chroot "$MNT" systemctl enable NetworkManager.service >/dev/null 2>&1 || true
+    if [[ "$ENABLE_NM" == "1" ]]; then
+        arch-chroot "$MNT" test -f /usr/lib/systemd/system/NetworkManager.service || \
+            die "NetworkManager package is not installed"
+        arch-chroot "$MNT" systemctl unmask NetworkManager.service >/dev/null 2>&1 || true
+        arch-chroot "$MNT" systemctl enable NetworkManager.service >/dev/null
     else
         arch-chroot "$MNT" systemctl mask NetworkManager.service \
-            systemd-resolved.service systemd-networkd.service >/dev/null 2>&1 || true
+            systemd-resolved.service systemd-networkd.service >/dev/null
     fi
-    arch-chroot "$MNT" systemctl enable getty@tty1.service >/dev/null 2>&1 || true
-    arch-chroot "$MNT" systemctl disable serial-getty@ttyS0.service >/dev/null 2>&1 || true
-    arch-chroot "$MNT" systemctl --global enable pipewire pipewire-pulse wireplumber >/dev/null 2>&1 || true
+    arch-chroot "$MNT" systemctl enable getty@tty1.service >/dev/null
+    arch-chroot "$MNT" systemctl disable serial-getty@ttyS0.service >/dev/null || true
+    if [[ -f "$MNT/usr/lib/systemd/user/pipewire.service" ]]; then
+        arch-chroot "$MNT" systemctl --global enable pipewire pipewire-pulse wireplumber >/dev/null
+    else
+        log "pipewire user units not installed; skipping global enable"
+    fi
     if [[ "$DESKTOP" == "kde" ]]; then
-        arch-chroot "$MNT" systemctl disable plasmalogin.service >/dev/null 2>&1 || true
-        arch-chroot "$MNT" systemctl enable sddm.service >/dev/null 2>&1 || true
+        if arch-chroot "$MNT" test -f /usr/lib/systemd/system/plasmalogin.service; then
+            arch-chroot "$MNT" systemctl disable plasmalogin.service >/dev/null || true
+        fi
+        arch-chroot "$MNT" test -f /usr/lib/systemd/system/sddm.service || \
+            die "sddm is not installed for the KDE desktop"
+        arch-chroot "$MNT" systemctl enable sddm.service >/dev/null
     fi
     if [[ "$VIRT" == "yes" ]]; then
-        arch-chroot "$MNT" systemctl enable libvirtd.socket virtlogd.socket >/dev/null 2>&1 || true
+        arch-chroot "$MNT" test -f /usr/lib/systemd/system/libvirtd.socket || \
+            die "libvirt is not installed for the virtualization profile"
+        arch-chroot "$MNT" systemctl enable libvirtd.socket virtlogd.socket >/dev/null
     fi
     network_persist_to_target "$MNT"
 }
 
 provision_system() {
-    if arch-chroot "$MNT" test -x /usr/bin/x; then
-        arch-chroot "$MNT" env X_PKG_BACKEND=xpm X_HW_AUTO=0 \
-            X_ENABLE_NETWORKMANAGER="${KAVRION_ENABLE_NETWORKMANAGER:-0}" \
-            /usr/bin/x setup || warn "system provisioning reported errors"
-        arch-chroot "$MNT" runuser -u "$USER" -- env HOME="/home/$USER" \
-            USER="$USER" LOGNAME="$USER" \
-            X_PKG_BACKEND=xpm X_HW_AUTO=0 /usr/bin/x setup --user || \
-            warn "user provisioning reported errors"
-    else
-        warn "kavrion-scripts is not installed; provisioning skipped"
-    fi
+    arch-chroot "$MNT" test -x /usr/bin/x || die "kavrion-scripts is missing (/usr/bin/x)"
+    arch-chroot "$MNT" env X_PKG_BACKEND=xpm X_HW_AUTO=0 \
+        X_ENABLE_NETWORKMANAGER="$ENABLE_NM" \
+        /usr/bin/x setup || die "system provisioning failed"
+    arch-chroot "$MNT" runuser -u "$USER" -- env HOME="/home/$USER" \
+        USER="$USER" LOGNAME="$USER" \
+        X_PKG_BACKEND=xpm X_HW_AUTO=0 /usr/bin/x setup --user || \
+        die "user provisioning failed"
 }
 
 install_boot() {
-    arch-chroot "$MNT" bootctl --esp-path=/boot install >/dev/null 2>&1 || \
-        warn "bootctl install reported errors; continuing with explicit files"
+    local boot_log=/tmp/kavrion-bootctl.log
+    if ! arch-chroot "$MNT" bootctl --esp-path=/boot install >"$boot_log" 2>&1; then
+        warn "bootctl install failed; using explicit boot files ($(tr '\n' ' ' < "$boot_log"))"
+    fi
+    local sb="$MNT/boot/EFI/systemd/systemd-bootx64.efi"
+    if [[ ! -s "$sb" ]]; then
+        local src="$MNT/usr/lib/systemd/boot/efi/systemd-bootx64.efi"
+        [[ -s "$src" ]] || die "systemd-boot binary not found in the target"
+        mkdir -p "$(dirname "$sb")"
+        cp -f "$src" "$sb"
+    fi
     local bootx64="$MNT/boot/EFI/BOOT/BOOTX64.EFI"
-    if [[ ! -f "$bootx64" ]]; then
+    if [[ ! -s "$bootx64" ]]; then
         mkdir -p "$(dirname "$bootx64")"
-        local sb="$MNT/boot/EFI/systemd/systemd-bootx64.efi"
-        [[ -f "$sb" ]] || sb="$MNT/usr/lib/systemd/boot/efi/systemd-bootx64.efi"
-        [[ -f "$sb" ]] || die "systemd-boot binary not found"
         cp -f "$sb" "$bootx64"
     fi
-    if arch-chroot "$MNT" test -x /usr/bin/x; then
-        arch-chroot "$MNT" /usr/bin/x kernel sync --cmdline "$CMDLINE" || \
-            die "x kernel sync failed"
-    else
-        die "x kernel sync unavailable (kavrion-scripts missing)"
-    fi
+    [[ -s "$sb" && -s "$bootx64" ]] || die "systemd-boot installation is incomplete"
+    arch-chroot "$MNT" /usr/bin/x kernel sync --cmdline "$CMDLINE" || \
+        die "x kernel sync failed"
     local kbi
     kbi="$(find "$MNT/boot/EFI/Linux" -maxdepth 1 -type f -name 'kavrion-*.efi' -print -quit 2>/dev/null || true)"
     [[ -n "$kbi" ]] || die "no Kavrion Boot Image was produced in $MNT/boot/EFI/Linux"
     ok "bootloader: systemd-boot + $(basename "$kbi")"
 }
 
-log "== Kavrion installer: disk=$DISK mode=$MODE profile=$PROFILE desktop=$DESKTOP"
+log "== Kavrion installer: disk=$DISK mode=$MODE profile=$PROFILE desktop=$DESKTOP nm=$ENABLE_NM"
 prepare_disk
 log "== disk ready: ESP=$EFI root=$ROOTP"
 install_packages
@@ -583,10 +665,15 @@ log "== provisioning Kavrion scripts"
 provision_system
 log "== installing systemd-boot and Kavrion Boot Image"
 install_boot
+log "== validating the installed system"
+validate_target "$MNT" || die "post-install validation failed ($VALIDATION_FAILURES failed check(s)); log: $LOG"
+ok "post-install validation passed"
 
-unbind_pseudo
+if ! unbind_pseudo; then
+    die "failed to unmount pseudo filesystems under $MNT"
+fi
 sync
-umount -R "$MNT" 2>/dev/null || umount -Rl "$MNT" 2>/dev/null || true
+umount -R "$MNT" || die "failed to unmount target filesystems"
 trap - EXIT
 log "installation complete. Reboot and remove the installation medium."
 echo "KAVRION_INSTALL_DONE"

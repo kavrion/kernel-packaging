@@ -60,7 +60,7 @@ ISO/instalador). Instala:
 
 ```text
 /usr/share/kavrion/scripts/{bin,install,skel,etc}/
-/usr/share/kavrion/installer/{xinstall,installer.sh,configurator.sh,...}/
+/usr/share/kavrion/installer/{xinstall,installer.sh,configurator.sh,validate.sh,...}/
 /usr/bin/x -> /usr/share/kavrion/scripts/bin/x
 /usr/bin/xinstall -> /usr/share/kavrion/installer/xinstall
 /usr/share/licenses/kavrion-scripts/
@@ -68,7 +68,8 @@ ISO/instalador). Instala:
 
 Depende de `bash`, `coreutils`, `binutils` y `util-linux`; `xpm` es dependencia
 opcional pero el instalador la incluye en el repositorio local. Contiene la
-CLI de aprovisionamiento y los scripts de `xinstall` descritos en
+CLI de aprovisionamiento y los scripts de `xinstall` (incluida la validación
+post-instalación `validate.sh`) descritos en
 [instalador-y-iso.md](instalador-y-iso.md).
 
 ### xpm y xpkg (repositorio local)

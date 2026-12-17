@@ -1,18 +1,21 @@
 # kernel-packaging — documentación técnica
 
-**Versión:** 0.8 · **Estado:** `kavrion-kernel` y `kavrion-kernel-policy`
+**Versión:** 0.9 · **Estado:** `kavrion-kernel` y `kavrion-kernel-policy`
 empaquetables con `makepkg` y con `xpkg`; `tools/build-packages.sh` genera el
 repositorio local `kavrion.db` con kernel, política, `kavrion-scripts` y
-`xpm`/`xpkg`; el initramfs oficial y el KBI arrancan en QEMU/OVMF hasta
-`Multi-User System`; el instalador `xinstall` usa xpm y crea raíz ext4 +
-`systemd-boot` + KBI (UEFI), con branding Kavrion, `hwdb.bin` pre-generado y
-`getty@tty1` habilitado. La instalación offline y el arranque final se
-validaron en QEMU/OVMF (~41 s hasta `Multi-User System`, 0 unidades
-fallidas); la ISO real desde el medio queda pendiente de un host con
-`mkarchiso` y root. KBI probado en QEMU/OVMF; Secure Boot en QEMU con claves
-propias; TPM2 implementado en kernel y verificado con `swtpm`/`tpm-crb`;
-hardware físico y los tres pendientes obligatorios del propietario (§10)
-quedan pendientes.
+`xpm`/`xpkg`; el initramfs oficial y el KBI arrancan en QEMU/OVMF hasta el
+login prompt; el instalador `xinstall` usa xpm y crea raíz ext4 +
+`systemd-boot` + KBI (UEFI), con branding Kavrion, `hwdb.bin` pre-generado,
+`getty@tty1` habilitado y NetworkManager habilitado por defecto. La
+instalación offline `core` y la autoinstalación con `cidata` se validaron en
+QEMU/OVMF con validación post-instalación (`validate.sh`); el arranque baja a
+~28 s de pared (`Startup finished in 250ms (kernel) + 24.897s (userspace) =
+25.148s`, antes ~41 s) e informa identidad Kavrion (`uname -a`: `Linux kavrion
+0.1.0-kavrion #1 Kavrion 0.1.0 x86_64 GNU/Linux`). La ISO real desde el medio
+queda pendiente de un host con `mkarchiso` y root. KBI probado en QEMU/OVMF;
+Secure Boot en QEMU con claves propias; TPM2 implementado en kernel y
+verificado con `swtpm`/`tpm-crb`; hardware físico pendiente. Los tres
+pendientes obligatorios del propietario (§10) quedan cerrados (2026-12-17).
 
 ## 1. Propósito
 
@@ -266,9 +269,9 @@ initramfs, KBI e instalador.
 
 - `tools/build-packages.sh` construye los `.xp` y el repositorio local con
   `kavrion.db`/`kavrion.files`; `xpm sync` lo consume por `file://`.
-- El instalador puede copiar el repositorio local al target
-  (`/var/lib/kavrion/repo`) si es pequeño (<=128 MiB) y escribe
-  `/etc/xpm.conf` apuntando a él junto a los repos Arch.
+- El instalador copia el repositorio local al target (`/var/lib/kavrion/repo`)
+  si ocupa <=512 MiB, salvo `KAVRION_COPY_REPO=0` explícito (avisa si no se
+  copia), y escribe `/etc/xpm.conf` apuntando a él junto a los repos Arch.
 - Diseño previsto para `[x]`, sin automatización todavía: publicación firmada
   de kernel, política, scripts y módulos; SBOM; `SHA256SUMS`; claves de firma
   separadas de X Linux; rotación documentada.
@@ -294,35 +297,50 @@ con el directorio del kernel y con la metadata que consume `x`.
 - `scripts/` porta el aprovisionamiento de X Linux/equislinux a Kavrion: CLI
   `x`, fases root/user y `x kernel sync`.
 - `installer/` porta `xinstall`: configurador de texto con `gum` o fallback
-  (`ui.sh`), autoinstalación desde `cidata` (`kavrion.auto=1`/`xauto=1`; ver
-  `instalador-y-iso.md` §6 para las condiciones exactas), partición GPT (ESP
-  FAT32 + raíz ext4), instalación con xpm, aprovisionamiento y arranque
-  `systemd-boot` + KBI. Los perfiles de paquetes son `core` y `full`, con
-  listas `desktop-{sway,hyprland,niri,kde}` y `virtualization` según elección.
+  (`ui.sh`), autoinstalación desde `cidata` (`KAVRION_AUTO=1` o
+  `kavrion.auto=1`/`xauto=1`; ver `instalador-y-iso.md` §6 para las
+  condiciones exactas; falla de forma no cero si falta `cidata` o el JSON),
+  partición GPT (ESP FAT32 + raíz ext4), instalación con xpm, aprovisionamiento
+  y arranque `systemd-boot` + KBI. Los perfiles de paquetes son `core` y
+  `full`, con listas `desktop-{sway,hyprland,niri,kde}` y `virtualization`
+  según elección.
 - `install.sh` aplica branding Kavrion en `/etc/os-release`,
   `/usr/lib/os-release` e `/etc/issue`, elimina el generador `10-arch`,
   enmascara `archlinux-keyring-wkd-sync.timer`, parchea systemd a
   `262.2-1-kavr` y `Detected machine type`, pre-genera/copia `hwdb.bin` y
   enmascara `systemd-hwdb-update.service`, habilita `getty@tty1`, deshabilita
-  `serial-getty@ttyS0` y deja NetworkManager opt-in con
+  `serial-getty@ttyS0` y escribe
   `/etc/NetworkManager/conf.d/10-kavrion-dns.conf` (`dns=default`,
-  `rc-manager=file`). Sin instrumentación de debug.
+  `rc-manager=file`). NetworkManager queda habilitado por defecto y se
+  desactiva con `"networkmanager":"no"` en el JSON o
+  `KAVRION_ENABLE_NETWORKMANAGER=0`. Los fallos de aprovisionamiento y de
+  validación son fatales: `installer/validate.sh` (sourced por `install.sh`)
+  valida paquetes, ejecutables, usuario, servicios, red, branding, bootloader,
+  KBI e initramfs de fallback, y `install.sh` muere con
+  `post-install validation failed` antes de `KAVRION_INSTALL_DONE`. Sin
+  instrumentación de debug.
 - Restricciones: solo UEFI, raíz ext4, sin LUKS/btrfs y sin módulos
   Linux/DKMS. El escritorio Wayland se instala con paquetes xpm; equisdots es
   una capa opcional, no parte de la imagen base.
-- `iso/` aporta el perfil `mkarchiso` y `build-iso.sh`; el live usa el kernel
-  Arch `linux`, el sistema instalado arranca Kavrion.
+- `iso/` aporta el perfil `mkarchiso`, `build-iso.sh`, `.bash_profile`,
+  autologin de `getty@tty1` (drop-in y enlace en `getty.target.wants`) y el
+  script de automatización (espera máxima de 120 s por red); `build-iso.sh`
+  verifica `kavrion.db`/`.files` y al menos 5 `.xp` y falla si no produce una
+  ISO no vacía. El live usa el kernel Arch `linux`, el sistema instalado arranca
+  Kavrion.
 - Generaciones/rollback (`xgen`) y publicación `[x]` quedan pendientes.
 
 ## 9. Testing
 
 ### 9.1 Hoy
 
-- `bash tests/run.sh`: sintaxis de `PKGBUILD`, initramfs, scripts, instalador,
-  tools e ISO; compilación del initramfs oficial; `kernel-sync-test.sh`
-  (KBI, `.kavrion`, entrada `systemd-boot`, idempotencia); `installer-test.sh`
-  (plan `X_DRY=1`, rechazos de pacman/LUKS y listas sin kernels Linux);
-  esquema, sha256, metadatos, guardas y `sb-sign-test.sh`.
+- `bash tests/run.sh`: sintaxis de `PKGBUILD`, initramfs, scripts, instalador
+  (incluido `validate.sh`), tools e ISO; compilación del initramfs oficial;
+  `kernel-sync-test.sh` (KBI, `.kavrion`, entrada `systemd-boot`,
+  idempotencia); `installer-test.sh` (plan `X_DRY=1`, NetworkManager por
+  defecto/opt-out/JSON, JSON con `jq`, rechazos de pacman/LUKS, listas sin
+  kernels Linux, guardas de validación/aprovisionamiento y hooks ISO); esquema,
+  sha256, metadatos, guardas y `sb-sign-test.sh`.
 - Workspace: `cargo test --workspace`, `cargo fmt --check` y `cargo clippy`
   (host y UEFI) OK; `cargo xtask uefi --release --offline` OK.
 - `tools/build-packages.sh`: construye los 5 `.xp` y el repositorio local;
@@ -330,62 +348,72 @@ con el directorio del kernel y con la metadata que consume `x`.
 - `xpm` sincroniza el repositorio local y resuelve/instala
   `kavrion-kernel`, `kavrion-kernel-policy` y `kavrion-scripts` (instalación
   local en root temporal; el root real lo hace `install.sh`).
-- **Instalación offline en QEMU/OVMF:** live Arch + `install.sh` en modo no
-  interactivo con repo Arch offline y repo Kavrion local, perfil `core`,
-  `KAVRION_INSTALL_DONE` y poweroff. El disco instalado arranca solo con
-  UEFI/OVMF (systemd-boot -> KBI -> kernel -> init oficial -> ext4 por UUID ->
-  systemd `Reached target Multi-User System`) en ~41 s, con 0 unidades
-  fallidas.
-- Con NetworkManager habilitado, gestiona `lo`/`eth0` como connected
-  (externally); `ip a`/`route` responden, `/etc/resolv.conf` contiene
-  `nameserver 10.0.2.3` y HTTP/TCP a `10.0.2.2` funcionan. Solo aparece
-  `enosys 467` benigno. Evidencia local (fuera de git): imagen
-  `cache/live-test/target.qcow2` y log `cache/live-test/final3-serial.log`.
+- **Instalación offline E2E (2026-12-17):** perfil `core` en QEMU/OVMF con
+  repo Arch offline y repo Kavrion local; la validación post-instalación pasó
+  (210 paquetes consultables, 36 obligatorios), NetworkManager habilitado y
+  conectado, `KAVRION_INSTALL_DONE` y poweroff. La validación detectó 3 bugs
+  reales en la primera ejecución. **Autoinstalación E2E:** disco `cidata` ext4
+  (`/dev/vdc`, `x-install.env`) con instalación y validación completas en 58 s.
+- El disco instalado arranca solo con UEFI/OVMF (systemd-boot -> KBI `kavrion-0.1.0.efi`
+  -> kernel -> init oficial -> ext4 por UUID -> systemd hasta login). Arranque
+  de ~28 s de pared desde el lanzamiento de QEMU; systemd `Startup finished in
+  250ms (kernel) + 24.897s (userspace) = 25.148s` (antes ~41 s y ~37.3 s de
+  userspace). Fases: firmware 0.506 s, `kernel-uefi: start` 0.633 s,
+  `kernel: boot ok` 0.640 s, userland 0.816 s, systemd start 1.163 s,
+  local-fs 11.793 s, sysinit 22.375 s, basic 22.881 s, multi-user 25.879 s,
+  login 26.288 s. La caché de directorios ext4 acelera `stat` 15x y
+  `scandir+stat` de `/usr/bin` 7.3x.
+- Identidad instalada: `uname -a` muestra
+  `Linux kavrion 0.1.0-kavrion #1 Kavrion 0.1.0 x86_64 GNU/Linux`;
+  `hostnamectl` muestra `Operating System: Kavrion` y
+  `Kernel: Linux 0.1.0-kavrion`; `/proc/sys/kernel/osrelease` es
+  `0.1.0-kavrion`; el sysname sigue siendo `Linux`.
+- En la VM instalada, `nmcli` muestra `lo`/`eth0` connected (externally),
+  `eth0` `10.0.2.15/24`, ruta por defecto `10.0.2.2` y el usuario `x` uid 1000
+  en `wheel/video/render/input/audio`; `polkit.service` falla en el perfil
+  `core` mínimo (falta `polkitd`) y journal tiene limitaciones de ACL
+  conocidas. Evidencia local (fuera de git, ignorada):
+  `cache/live-test/install-test-serial.log`, `install-e2e.log`, `auto-e2e.log`,
+  `install-target.qcow2`, `auto-target.qcow2` y `final4-serial.log`.
 - Límites de la validación: `ping` falla por falta de sockets ICMP; el DNS
-  externo no es verificable; LUKS/btrfs fuera del MVP; taint `old-kernel` por
-  `uname` `0.1.0`.
+  externo no es verificable; LUKS/btrfs fuera del MVP; aviso `old-kernel` de
+  systemd porque el número `0.1.0` es menor que el umbral base 5.14 (benigno);
+  `polkit.service` falla en el perfil `core` mínimo por falta de `polkitd` y
+  journal tiene limitaciones de ACL conocidas.
 - `secureboot-smoke.py` y `tpm-smoke.py` validan Secure Boot y TPM2 en QEMU.
 
 ### 9.2 Pendiente
 
-Pendientes obligatorios del propietario:
+Pendientes obligatorios del propietario (cerrados el 2026-12-17):
 
-1. Corregir la identidad del kernel: `hostnamectl`/`uname` muestran
-   `Linux 0.1.0`; debe mostrarse Kavrion sin romper la compatibilidad Linux
-   (systemd/glibc/NetworkManager/iproute2).
-2. Disminuir el tiempo de arranque del kernel: medir fases; el total es ~41 s
-   con userspace dominante y el kernel ~0.2-0.25 s.
-3. Garantizar la instalación completa de todo lo que contempla `xinstall`
-   (paquetes, servicios, bootloader, usuario, NetworkManager,
-   perfiles/autoinstall) sin fallos silenciosos y con validación
-   post-instalación.
+1. Identidad del kernel corregida (`uname`/`hostnamectl` muestran Kavrion;
+   sysname `Linux` se mantiene).
+2. Tiempo de arranque reducido a ~28 s de pared (25.148 s de startup de
+   systemd).
+3. `xinstall` completado con validación (`validate.sh`), aprovisionamiento
+   fatal y E2E de `core` y autoinstalación con `cidata`.
 
 Otros pendientes:
 
 - Construir la ISO con `mkarchiso` en un host con root y validar
-  `xinstall`/autoinstalación limpia en QEMU/OVMF y medir tamaño.
-- `makepkg` en chroot limpio/CI y `source=()` desde el tarball de `xtask dist`.
+  `xinstall` interactivo y autoinstalación desde el medio en QEMU/OVMF; medir
+  tamaño.
+- `makepkg` en chroot limpio y `source=()` desde el tarball de `xtask dist`.
 - Probar el perfil `full`, escritorios y autoinstalación desde el medio.
 - Secure Boot/TPM en hardware físico UEFI con claves propias.
-- Cablear los smokes de Secure Boot/TPM y del instalador en la matriz/CI.
-- Instalación/rollback de generaciones (`xgen`) y publicación `[x]` firmada.
-- Capa opcional equisdots y escritorio de usuario final.
+- Integrar `xpm`/`xpkg` en `feature/kavrion-kernel` (commit/push autorizados)
+  y publicar el repositorio `[x]` firmado con SBOM.
+- Instalación/rollback de generaciones (`xgen`) y capa opcional equisdots.
 
 ## 10. Próximos pasos
 
-1. Corregir la identidad del kernel (`hostnamectl`/`uname` -> Kavrion) sin
-   romper systemd/glibc/NetworkManager/iproute2.
-2. Medir fases y reducir el tiempo de arranque; hoy ~41 s totales con
-   userspace dominante y kernel ~0.2-0.25 s.
-3. Garantizar que la instalación de `xinstall` completa paquetes, servicios,
-   bootloader, usuario, NetworkManager y perfiles/autoinstall sin fallos
-   silenciosos, con validación post-instalación.
-4. Cablear un `source=()` reproducible en el `PKGBUILD` que consuma el tarball
+1. Cablear un `source=()` reproducible en el `PKGBUILD` que consuma el tarball
    de `xtask dist` y validarlo en chroot limpio.
-5. Construir la ISO y ejecutar la e2e de instalación limpia y arranque en VM.
-6. Integrar `xpm`/`xpkg` en `feature/kavrion-kernel` (commit/push autorizados)
+2. Construir la ISO y ejecutar la e2e interactiva y de autoinstalación desde el
+   medio en VM.
+3. Probar el perfil `full` y los escritorios (el repo offline solo tiene el
+   conjunto `core`).
+4. Integrar `xpm`/`xpkg` en `feature/kavrion-kernel` (commit/push autorizados)
    y publicar el repositorio `[x]` con SBOM.
-7. Añadir la suite de política y los smokes de Secure Boot/TPM/instalador a CI
-   con un mirror local o herramientas extraídas.
-8. Validar Secure Boot y TPM 2.0 en hardware físico; después la capa opcional
+5. Validar Secure Boot y TPM 2.0 en hardware físico; después la capa opcional
    equisdots.

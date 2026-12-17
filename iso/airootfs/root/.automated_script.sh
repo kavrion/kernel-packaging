@@ -14,7 +14,15 @@ automated_script() {
     script="$(script_cmdline)"
     if [[ -n "${script}" && ! -x /tmp/startup_script ]]; then
         if [[ "${script}" =~ ^((http|https|ftp|tftp)://) ]]; then
-            until systemctl --quiet is-active network-online.target; do sleep 1; done
+            local waited=0
+            until systemctl --quiet is-active network-online.target; do
+                sleep 1
+                waited=$((waited + 1))
+                if (( waited >= 120 )); then
+                    echo "automated_script: network did not come online" >&2
+                    return 1
+                fi
+            done
             curl "${script}" --location --retry-connrefused --retry 10 --fail -s -o /tmp/startup_script
             rt=$?
         else
@@ -23,7 +31,7 @@ automated_script() {
         fi
         if [[ ${rt} -eq 0 ]]; then
             chmod +x /tmp/startup_script
-            /tmp/startup_script
+            /tmp/startup_script || echo "automated_script: startup script failed" >&2
         fi
     fi
 }

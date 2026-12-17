@@ -78,6 +78,12 @@ command -v objdump >/dev/null 2>&1 || die \
     "objdump not found (binutils); it is required to lay out the KBI"
 
 esp="$(xkernel_esp_dir)"
+if [[ -z "${X_KERNEL_ESP_DIR:-}" && "${X_KERNEL_ESP_IS_DIR:-0}" != "1" ]]; then
+    fstype="$(findmnt -no FSTYPE --target "$esp" 2>/dev/null || true)"
+    if [[ "$fstype" != "vfat" ]]; then
+        die "$esp is not a mounted FAT/ESP filesystem (found: ${fstype:-none}); the Kavrion kernel cannot mount vfat, so boot updates must run from the installer/live environment with the ESP mounted at $esp (or set X_KERNEL_ESP_DIR)"
+    fi
+fi
 kbi_dir="$(xkernel_kbi_dir)"
 output="$kbi_dir/kavrion-${version}.efi"
 
@@ -231,6 +237,13 @@ write_boot_entry() {
     if [[ ! -f "$loader_conf" ]]; then
         printf 'default kavrion.conf\ntimeout 3\nconsole-mode max\n' > "$loader_conf"
         printf 'x kernel sync: loader.conf written: %s\n' "$loader_conf"
+    elif ! grep -Eq '^default[[:space:]]+kavrion\.conf$' "$loader_conf"; then
+        {
+            printf 'default kavrion.conf\n'
+            grep -vE '^default([[:space:]]|$)' "$loader_conf" || true
+        } > "$loader_conf.tmp"
+        mv -f "$loader_conf.tmp" "$loader_conf"
+        printf 'x kernel sync: loader.conf default set to kavrion.conf: %s\n' "$loader_conf"
     fi
 }
 

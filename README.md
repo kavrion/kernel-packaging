@@ -8,11 +8,15 @@ tiene `Cargo.toml` y no se compila con `cargo`.
 Estado: ambos paquetes se empaquetan con `makepkg` y con `xpkg`
 (`tools/build-packages.sh`), que además genera el repositorio local
 `kavrion.db` con `kavrion-kernel`, la política, los scripts y `xpm`/`xpkg`. El
-instalador usa xpm y crea raíz ext4 + `systemd-boot` + KBI (UEFI only). El
-initramfs oficial y la entrada `systemd-boot` con `root=UUID=...` están
-validados en QEMU/OVMF hasta `Multi-User System`. La ISO (perfil `iso/`) y la
-instalación limpia completa desde el medio quedan pendientes de un host con
-`mkarchiso` y root.
+instalador usa xpm y crea raíz ext4 + `systemd-boot` + KBI (UEFI only);
+NetworkManager queda habilitado por defecto (opt-out por JSON o
+`KAVRION_ENABLE_NETWORKMANAGER=0`) y `installer/validate.sh` valida el target
+antes de `KAVRION_INSTALL_DONE`. El initramfs oficial y la entrada
+`systemd-boot` con `root=UUID=...` están validados en QEMU/OVMF hasta el login
+prompt; la E2E offline del perfil `core` y la autoinstalación con `cidata`
+pasaron el 2026-12-17 (~28 s de arranque, identidad `Linux kavrion
+0.1.0-kavrion ...`). La ISO real desde el medio (perfil `iso/`) y la
+instalación desde ella quedan pendientes de un host con `mkarchiso` y root.
 
 ## Uso rápido
 

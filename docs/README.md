@@ -33,26 +33,44 @@ compila con `cargo` y no contiene código de kernel.
   `/etc/issue`), elimina `10-arch`, enmascara `archlinux-keyring-wkd-sync.timer`,
   parchea systemd a `262.2-1-kavr` y `Detected machine type`,
   pre-genera/copia `hwdb.bin` y enmascara `systemd-hwdb-update.service`,
-  habilita `getty@tty1`, deshabilita `serial-getty@ttyS0` y deja
-  NetworkManager opt-in con `/etc/NetworkManager/conf.d/10-kavrion-dns.conf`.
-  Los perfiles de paquetes son `core`/`full` con escritorios `sway`/`hyprland`/
-  `niri`/`kde` y virtualización opcional; la autoinstalación exige
-  `kavrion.auto=1`/`xauto=1` y un disco `cidata`.
-- [`../iso/`](../iso/) contiene el perfil `mkarchiso` y `build-iso.sh`; la ISO
-  queda pendiente de un host con `mkarchiso` y root.
-- [`../tests/run.sh`](../tests/run.sh) valida sintaxis, compila el initramfs,
-  ejecuta `kernel-sync-test.sh` y `installer-test.sh`, valida el esquema TOML,
-  el sha256, metadatos y guardas de layout.
+  habilita `getty@tty1`, deshabilita `serial-getty@ttyS0` y escribe
+  `/etc/NetworkManager/conf.d/10-kavrion-dns.conf`; NetworkManager queda
+  habilitado por defecto y se desactiva con `"networkmanager":"no"` en el JSON
+  o `KAVRION_ENABLE_NETWORKMANAGER=0`. Los fallos de aprovisionamiento son
+  fatales y `installer/validate.sh` valida el target antes de
+  `KAVRION_INSTALL_DONE`. Los perfiles de paquetes son `core`/`full` con
+  escritorios `sway`/`hyprland`/`niri`/`kde` y virtualización opcional; la
+  autoinstalación acepta `KAVRION_AUTO=1` o `kavrion.auto=1`/`xauto=1` y un
+  disco `cidata`.
+- [`../iso/`](../iso/) contiene el perfil `mkarchiso` y `build-iso.sh` con
+  `.bash_profile`, autologin en `getty@tty1` y verificación del repo
+  (`kavrion.db`/`.files` y al menos 5 `.xp`); la ISO real desde el medio sigue
+  pendiente de un host con `mkarchiso` y root.
+- [`../tests/run.sh`](../tests/run.sh) valida sintaxis (incluido
+  `installer/validate.sh`), compila el initramfs, ejecuta
+  `kernel-sync-test.sh` y `installer-test.sh` (NetworkManager, listas,
+  validación y hooks ISO), valida el esquema TOML, el sha256, metadatos y
+  guardas de layout.
 - Validación local: `cargo test --workspace`, `cargo fmt --check` y
-  `cargo clippy` (host y UEFI) OK; `tests/run.sh` OK; QEMU/OVMF instalación
-  offline y arranque final hasta `Multi-User System` en ~41 s con 0 unidades
-  fallidas. Con NetworkManager habilitado, `lo`/`eth0` aparecen como connected
-  (externally), `ip a`/`route` responden, `/etc/resolv.conf` tiene
-  `nameserver 10.0.2.3` y HTTP/TCP a `10.0.2.2` funcionan; solo `enosys 467`
-  benigno. Evidencia local: `cache/live-test/target.qcow2` y
-  `cache/live-test/final3-serial.log`. Límites: `ping` falla por falta de
-  sockets ICMP, DNS externo no verificable, LUKS/btrfs fuera del MVP y taint
-  `old-kernel` por `uname` `0.1.0`.
+  `cargo clippy` (host y UEFI) OK; `tests/run.sh` OK. E2E QEMU/OVMF offline del
+  perfil `core` (2026-12-17): instalación con validación (210 paquetes
+  consultables, 36 obligatorios), NetworkManager habilitado y conectado,
+  `KAVRION_INSTALL_DONE`; autoinstalación con `cidata` ext4 (`/dev/vdc`,
+  `x-install.env`) en 58 s. El disco arranca en ~28 s de pared desde el
+  lanzamiento de QEMU (`Startup finished in 250ms (kernel) + 24.897s
+  (userspace) = 25.148s`, antes ~41 s) con identidad
+  `Linux kavrion 0.1.0-kavrion #1 Kavrion 0.1.0 x86_64 GNU/Linux`
+  (`hostnamectl`: `Operating System: Kavrion`, `Kernel: Linux 0.1.0-kavrion`;
+  sysname Linux). En la VM, `nmcli` muestra `lo`/`eth0` connected (externally),
+  `eth0` `10.0.2.15/24`, ruta por defecto `10.0.2.2` y el usuario `x` uid 1000
+  en `wheel/video/render/input/audio`; `polkit.service` falla en el perfil
+  `core` mínimo (falta `polkitd`) y journal tiene limitaciones de ACL
+  conocidas. Evidencia local (fuera de git, ignorada):
+  `cache/live-test/install-test-serial.log`, `install-e2e.log`, `auto-e2e.log`,
+  `install-target.qcow2`, `auto-target.qcow2` y `final4-serial.log`. Límites:
+  `ping` falla por falta de sockets ICMP, DNS externo no verificable,
+  LUKS/btrfs fuera del MVP y aviso `old-kernel` de systemd porque el número
+  `0.1.0` es menor que el umbral base 5.14 (benigno).
 - [`../kernel.preset`](../kernel.preset) y [`../uki.conf`](../uki.conf) quedan
   como referencia del modelo mkinitcpio anterior; el flujo actual es
   `x kernel sync` (KBI).
@@ -68,12 +86,12 @@ compila con `cargo` y no contiene código de kernel.
   pendientes; detalle en [`tpm2-diseno.md`](tpm2-diseno.md).
 - El stub UEFI captura `LoadOptions` (cmdline de `systemd-boot`/UEFI) y el
   kernel la publica en `/proc/cmdline`. Validado en QEMU/OVMF: `systemd-boot`
-  -> KBI -> init oficial -> raíz ext4 por UUID -> systemd hasta `Multi-User
-  System`.
+  -> KBI -> init oficial -> raíz ext4 por UUID -> systemd hasta el login
+  prompt.
 - `cargo xtask dist` genera el tarball fuente reproducible
   (`kavrion-kernel-src-<pkgver>.tar.zst`, `SHA256SUMS`, `README`) y
   `--with-kbi` añade el PE y el initramfs. Pendiente `source=()` en el
-  `PKGBUILD`, chroot limpio, SBOM, publicación firmada y e2e completo de ISO.
+  `PKGBUILD`, chroot limpio, SBOM, publicación firmada y e2e desde la ISO real.
 
 ## Inventario
 
@@ -96,12 +114,12 @@ compila con `cargo` y no contiene código de kernel.
 | [`../policy/XBUILD`](../policy/XBUILD) | Receta xpkg de la política | Mismo paquete de datos en `.xp` | Para el repo local con xpkg |
 | [`../policy/policy.toml`](../policy/policy.toml) | Política | Perfiles, reglas, hooks, acciones y módulos | Para cambiar bloqueos/perfiles |
 | [`../scripts/`](../scripts/) | Aprovisionamiento | CLI `x`, fases root/user, helpers de xpm y KBI | Para cambiar `x setup`/`x kernel sync` |
-| [`../installer/`](../installer/) | `xinstall` | Configurador, autoinstalación, `install.sh`, listas | Para cambiar la instalación |
+| [`../installer/`](../installer/) | `xinstall` | Configurador, autoinstalación, `install.sh`, `validate.sh`, listas | Para cambiar la instalación |
 | [`../tools/build-packages.sh`](../tools/build-packages.sh) | Empaquetado xpkg | `.xp` de kernel/política/scripts/xpm/xpkg y repo local | Para publicar/probar paquetes |
 | [`../iso/`](../iso/) | Perfil ISO | `profiledef.sh`, `packages.x86_64`, GRUB, `build-iso.sh` | Para construir el medio live |
 | [`../tests/run.sh`](../tests/run.sh) | Pruebas locales | Sintaxis, initramfs, sintexis KBI/instalador, esquema, shasum, guardas y `sb-sign-test.sh` | Antes de tocar el empaquetado |
 | [`../tests/kernel-sync-test.sh`](../tests/kernel-sync-test.sh) | Prueba KBI | KBI, `.kavrion`, entrada `systemd-boot`, idempotencia | Al tocar `x kernel sync` |
-| [`../tests/installer-test.sh`](../tests/installer-test.sh) | Prueba instalador | Plan `X_DRY=1`, rechazos y listas sin kernels Linux | Al tocar el instalador |
+| [`../tests/installer-test.sh`](../tests/installer-test.sh) | Prueba instalador | Plan `X_DRY=1`, NetworkManager, rechazos, listas, validación y hooks ISO | Al tocar el instalador |
 | [`../tests/check-policy.py`](../tests/check-policy.py) | Validador TOML | Schema, acciones, globs, perfiles y sha256 | Al editar la política |
 | [`../tests/sb-sign-test.sh`](../tests/sb-sign-test.sh) | Pruebas de firma | Sintaxis, argumentos, `keygen`, firma, `--in-place` y `verify` con PE mínimo | Al tocar `sb-sign.sh` |
 | [`../kernel.preset`](../kernel.preset) | Legado mkinitcpio | `ALL_kver`, `PRESETS`, `default_image` | Solo como referencia histórica |
@@ -117,7 +135,7 @@ compila con `cargo` y no contiene código de kernel.
 |---|---|---|---|
 | Entender metadatos y nombres | `tecnica.md` §2 | `PKGBUILD`, `XBUILD` | `kavrion-kernel`, `provides=('linux')` |
 | Construir paquetes con xpkg | `build-e-instalacion.md` | `tools/build-packages.sh` | Funcional; repo local validado |
-| Instalar el sistema con xinstall | `instalador-y-iso.md` | `installer/` | Instalación offline en VM + arranque UEFI (~41 s) validados; ISO y completitud pendientes |
+| Instalar el sistema con xinstall | `instalador-y-iso.md` | `installer/` | Offline `core` + autoinstall E2E con validación (~28 s de arranque); ISO real y perfil `full` pendientes |
 | Cambiar bloqueos o perfiles | `tecnica.md` §3 | `policy/policy.toml` | Funcional; validado con DBs Arch |
 | Añadir una acción de transacción | `tecnica.md` §3 y §5 | `[[actions]]` | Solo acciones conocidas por xpm |
 | Construir KBI | `tecnica.md` §4 | `x kernel sync` | Implementado; arranque real verificado |
@@ -128,7 +146,7 @@ compila con `cargo` y no contiene código de kernel.
 | Construir ISO | `instalador-y-iso.md` §7 | `iso/build-iso.sh` | Perfil y script listos; falta host con `mkarchiso` |
 | Publicar en `[x]` | `tecnica.md` §6 | — | No implementado |
 | Validar el empaquetado | `tecnica.md` §9 | `tests/run.sh` | `bash tests/run.sh` |
-| Probar la instalación completa | `tecnica.md` §9.1 | paquetes, QEMU/OVMF | Validada en VM; falta desde ISO interactiva |
+| Probar la instalación completa | `tecnica.md` §9.1 | paquetes, QEMU/OVMF | Validada en VM (`core` y autoinstall); falta desde ISO real y perfil `full` |
 
 ## Comprobaciones rápidas
 
@@ -144,34 +162,41 @@ No hay `cargo test` en este repo. El build del kernel requiere el workspace
 workspace usa `cargo test --workspace`, `cargo fmt --check` y `cargo clippy`
 (host y UEFI).
 
-## Pendientes obligatorios del propietario
+## Pendientes del propietario
 
-1. Corregir la identidad del kernel: `hostnamectl`/`uname` muestran
-   `Linux 0.1.0`; debe mostrarse Kavrion sin romper la compatibilidad Linux
-   (systemd/glibc/NetworkManager/iproute2).
-2. Disminuir el tiempo de arranque del kernel: medir fases; el total es ~41 s
-   con userspace dominante y el kernel ~0.2-0.25 s.
-3. Garantizar la instalación completa de todo lo que contempla `xinstall`
-   (paquetes, servicios, bootloader, usuario, NetworkManager,
-   perfiles/autoinstall) sin fallos silenciosos y con validación
-   post-instalación.
+Cerrados el 2026-12-17:
+
+1. Identidad del kernel: `uname -a` muestra
+   `Linux kavrion 0.1.0-kavrion #1 Kavrion 0.1.0 x86_64 GNU/Linux`,
+   `hostnamectl` muestra `Operating System: Kavrion` y
+   `Kernel: Linux 0.1.0-kavrion`; `/proc/sys/kernel/osrelease` es
+   `0.1.0-kavrion` y `sysname` sigue siendo `Linux`.
+2. Tiempo de arranque: ~28 s de pared desde el lanzamiento de QEMU, con
+   `Startup finished in 250ms (kernel) + 24.897s (userspace) = 25.148s`
+   (antes ~41 s con ~37.3 s de userspace); la caché de directorios ext4 acelera
+   `stat` 15x y `scandir+stat` de `/usr/bin` 7.3x.
+3. Completitud de `xinstall`: `installer/validate.sh` valida el target y la
+   E2E de `core` y autoinstalación con `cidata` pasó con
+   `KAVRION_INSTALL_DONE`.
 
 ## Límites y próximos pasos
 
 1. Cablear un `source=()` reproducible en el `PKGBUILD` que consuma el tarball
    de `xtask dist` y validarlo en chroot limpio.
-2. Construir la ISO en un host con `mkarchiso` y validar `xinstall`/autoinstall
-   en una VM limpia; medir tamaño real.
-3. Validar Secure Boot y TPM 2.0 en hardware físico.
+2. Construir la ISO en un host con `mkarchiso` y validar `xinstall`
+   interactivo y autoinstalación desde el medio; medir tamaño real.
+3. Probar el perfil `full` y los escritorios (el repo offline solo tiene el
+   conjunto `core`).
 4. Integrar `xpm`/`xpkg` en su rama `feature/kavrion-kernel` (commit/push
    autorizados) y publicar el repositorio `[x]` con SBOM.
-5. Añadir los smokes de Secure Boot/TPM y del instalador a CI con mirror local
-   o herramientas extraídas.
+5. Validar Secure Boot y TPM 2.0 en hardware físico.
 6. Capa opcional equisdots como paquetes/perfil/sesión.
 
 Limitaciones conocidas: `ping` falla por falta de sockets ICMP; el DNS externo
-no es verificable; LUKS y btrfs están fuera del MVP; y `systemd` marca taint
-`old-kernel` porque `uname` informa `0.1.0` (ligado al pendiente 1).
+no es verificable; LUKS y btrfs están fuera del MVP; `systemd` marca taint
+`old-kernel` porque el número `0.1.0` es menor que el umbral base 5.14
+(benigno); `polkit.service` falla en el perfil `core` mínimo (falta `polkitd`)
+y journal tiene limitaciones de ACL conocidas.
 
 ## Documentos relacionados
 

@@ -82,5 +82,23 @@ if ! command -v mkarchiso >/dev/null 2>&1; then
     exit 1
 fi
 
+for tool in kavrion.db kavrion.files; do
+    [[ -f "$profile/airootfs/root/kavrion/repo/$tool" ]] || {
+        echo "build-iso: missing $tool in the staged Kavrion repository" >&2
+        exit 1
+    }
+done
+if [[ "$(find "$profile/airootfs/root/kavrion/repo" -maxdepth 1 -name '*.xp' | wc -l)" -lt 5 ]]; then
+    echo "build-iso: staged Kavrion repository has fewer than 5 .xp packages" >&2
+    exit 1
+fi
+
 mkarchiso -C "$profile/pacman.conf" -v -w "$out/mkarchiso" -o "$out" "$profile"
-find "$out" -maxdepth 1 -name '*.iso' -printf 'ISO: %p (%s bytes)\n'
+mapfile -t isos < <(find "$out" -maxdepth 1 -type f -name '*.iso' -size +0c)
+if (( ${#isos[@]} == 0 )); then
+    echo "build-iso: mkarchiso produced no ISO in $out" >&2
+    exit 1
+fi
+for iso in "${isos[@]}"; do
+    printf 'ISO: %s (%s bytes)\n' "$iso" "$(stat -c %s "$iso")"
+done

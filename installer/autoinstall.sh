@@ -10,11 +10,21 @@ dbg() {
         printf 'autoinstall: %s\n' "$*" >/dev/console 2>/dev/null || true
 }
 
+AUTO_REQUESTED=0
+if [[ "${KAVRION_AUTO:-0}" == "1" ]] || \
+   grep -Eq '(^|[[:space:]])(kavrion\.auto=1|xauto=1)([[:space:]]|$)' /proc/cmdline; then
+    AUTO_REQUESTED=1
+fi
 dbg "cmdline: $(cat /proc/cmdline)"
-if ! grep -Eq '(^|[[:space:]])(kavrion\.auto=1|xauto=1)([[:space:]]|$)' /proc/cmdline; then
+if [[ "$AUTO_REQUESTED" != "1" ]]; then
     dbg "no kavrion.auto=1/xauto=1; skipping"
     exit 0
 fi
+
+fail_auto() {
+    dbg "error: $*"
+    exit 1
+}
 
 udevadm settle || true
 
@@ -22,24 +32,8 @@ CIMNT=/run/cidata
 mkdir -p "$CIMNT"
 DEV="$(blkid -L cidata 2>/dev/null || true)"
 dbg "cidata dev: ${DEV:-none}"
-if [[ -z "$DEV" ]]; then
-    dbg "no cidata disk; skipping"
-    exit 0
-fi
-if ! mount -o ro "$DEV" "$CIMNT"; then
-    dbg "could not mount cidata at $CIMNT"
-    exit 0
-fi
-
-JSON="$CIMNT/x-install.json"
-if [[ ! -f "$JSON" ]]; then
-    JSON="$CIMNT/kavrion-install.json"
-fi
-if [[ ! -f "$JSON" ]]; then
-    dbg "x-install.json missing on cidata; skipping"
-    umount "$CIMNT"
-    exit 0
-fi
+[[ -n "$DEV" ]] || fail_auto "autoinstall requested but no cidata disk was found"
+mount -o ro "$DEV" "$CIMNT" || fail_auto "could not mount cidata at $CIMNT"
 
 if [[ -f "$CIMNT/x-install.env" ]]; then
     set -a
@@ -48,14 +42,36 @@ if [[ -f "$CIMNT/x-install.env" ]]; then
     set +a
 fi
 
+JSON="$CIMNT/x-install.json"
+if [[ ! -f "$JSON" ]]; then
+    JSON="$CIMNT/kavrion-install.json"
+fi
+if [[ ! -f "$JSON" ]]; then
+    umount "$CIMNT" 2>/dev/null || true
+    fail_auto "x-install.json missing on cidata"
+fi
+
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$DIR/network.sh"
+if ! network_setup; then
+    umount "$CIMNT" 2>/dev/null || true
+    fail_auto "network setup failed in unattended mode"
+fi
+
 dbg "unattended install from $DEV"
 export X_AUTO=1
 LOG=/tmp/kavrion-install.log
 set +e
-X_INSTALL_JSON="$JSON" bash -x "$DIR/install.sh" 2>&1 | tee "$LOG"
+if [[ "${X_AUTO_DEBUG:-0}" == "1" ]]; then
+    X_INSTALL_JSON="$JSON" bash -x "$DIR/install.sh" 2>&1 | tee "$LOG"
+else
+    X_INSTALL_JSON="$JSON" bash "$DIR/install.sh" 2>&1 | tee "$LOG"
+fi
 rc=${PIPESTATUS[0]}
 set -e
 dbg "install.sh rc=$rc"
-umount "$CIMNT"
+if ! umount "$CIMNT"; then
+    dbg "error: could not unmount cidata"
+    (( rc == 0 )) && rc=1
+fi
 exit "$rc"

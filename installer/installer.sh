@@ -27,5 +27,7 @@ if ! network_setup; then
     echo "installer: no network; connect Ethernet or WiFi and run xinstall again" >&2
     exit 1
 fi
+INSTALL_JSON="${X_INSTALL_JSON:-${X_CONFIG_OUT:-/tmp/x-install.json}}"
+export X_CONFIG_OUT="$INSTALL_JSON" X_INSTALL_JSON="$INSTALL_JSON"
 bash "$DIR/configurator.sh" || exit 1
 bash "$DIR/install.sh"

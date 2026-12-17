@@ -1,0 +1,384 @@
+#!/usr/bin/env bash
+# Post-install validation for the Kavrion target mounted at $MNT.
+#
+# The function is sourced by install.sh after every installation phase and
+# before unmounting the target. It verifies packages, users, services,
+# NetworkManager, branding, provisioning and the systemd-boot/KBI artifacts.
+# Any failed check increments VALIDATION_FAILURES; install.sh aborts when it is
+# nonzero so KAVRION_INSTALL_DONE is only printed for a complete install.
+
+VALIDATION_FAILURES=0
+
+validate_ok() {
+    printf 'ok: validate: %s\n' "$*" | tee -a "${LOG:-/dev/null}" >&2
+}
+
+validate_fail() {
+    printf 'error: validate: %s\n' "$*" | tee -a "${LOG:-/dev/null}" >&2
+    VALIDATION_FAILURES=$((VALIDATION_FAILURES + 1))
+}
+
+validate_run() {
+    local desc="$1"
+    shift
+    if "$@" >/dev/null 2>&1; then
+        validate_ok "$desc"
+    else
+        validate_fail "$desc"
+    fi
+}
+
+validate_target() {
+    local mnt="$1"
+    local chroot_cmd=(arch-chroot "$mnt")
+    local tmp
+    tmp="$(mktemp -d)"
+    local packages_file="$tmp/packages"
+
+    validate_ok "starting post-install validation"
+
+    # Mounts and storage.
+    validate_run "target root is mounted" mountpoint -q "$mnt"
+    validate_run "target ESP is mounted at /boot" mountpoint -q "$mnt/boot"
+    validate_run "root UUID matches root partition" \
+        test -n "$(blkid -s UUID -o value "$ROOTP")"
+    validate_run "target root filesystem is ext4" \
+        test "$(findmnt -no FSTYPE -T "$mnt" 2>/dev/null)" = ext4
+    validate_run "target ESP filesystem is vfat" \
+        test "$(findmnt -no FSTYPE -T "$mnt/boot" 2>/dev/null)" = vfat
+
+    # Package database.
+    local installed_ok=0
+    if "${chroot_cmd[@]}" xpm --no-color query --format tsv > "$tmp/raw" 2>/dev/null; then
+        installed_ok=1
+    elif "${chroot_cmd[@]}" xpm --no-color query > "$tmp/raw" 2>/dev/null; then
+        installed_ok=1
+    fi
+    if (( installed_ok )); then
+        awk '{ print $1 }' "$tmp/raw" | sort -u > "$packages_file"
+        validate_ok "xpm local database is queryable ($(wc -l < "$packages_file") packages)"
+    else
+        validate_fail "xpm local database is not queryable"
+        : > "$packages_file"
+    fi
+
+    local required=(filesystem bash base archlinux-keyring kavrion-kernel-policy
+        kavrion-kernel kavrion-scripts xpm xpkg)
+    local f p tok line
+    for f in "$INSTALLER_DIR/packages/core.x86_64"; do
+        [[ -f "$f" ]] || { validate_fail "missing package list $f"; continue; }
+        while IFS= read -r line; do
+            line="${line%%#*}"
+            for tok in $line; do required+=("$tok"); done
+        done < "$f"
+    done
+    if [[ "$PROFILE" == "full" ]]; then
+        f="$INSTALLER_DIR/packages/full.x86_64"
+        [[ -f "$f" ]] || validate_fail "missing package list $f"
+        if [[ -f "$f" ]]; then
+            while IFS= read -r line; do
+                line="${line%%#*}"
+                for tok in $line; do required+=("$tok"); done
+            done < "$f"
+        fi
+    fi
+    if [[ "$DESKTOP" != "none" ]]; then
+        f="$INSTALLER_DIR/packages/desktop-$DESKTOP.x86_64"
+        [[ -f "$f" ]] || validate_fail "missing package list $f"
+        if [[ -f "$f" ]]; then
+            while IFS= read -r line; do
+                line="${line%%#*}"
+                for tok in $line; do required+=("$tok"); done
+            done < "$f"
+        fi
+    fi
+    if [[ "$VIRT" == "yes" ]]; then
+        f="$INSTALLER_DIR/packages/virtualization.x86_64"
+        [[ -f "$f" ]] || validate_fail "missing package list $f"
+        if [[ -f "$f" ]]; then
+            while IFS= read -r line; do
+                line="${line%%#*}"
+                for tok in $line; do required+=("$tok"); done
+            done < "$f"
+        fi
+    fi
+    mapfile -t required < <(printf '%s\n' "${required[@]}" | awk 'NF && !seen[$0]++')
+    local missing=()
+    for p in "${required[@]}"; do
+        grep -Fxq "$p" "$packages_file" || missing+=("$p")
+    done
+    if (( ${#missing[@]} == 0 )); then
+        validate_ok "all ${#required[@]} required packages are installed"
+    else
+        validate_fail "missing packages: ${missing[*]}"
+    fi
+    local forbidden=(linux linux-lts linux-zen linux-hardened linux-rt linux-rt-lts)
+    local bad_kernel=()
+    for p in "${forbidden[@]}"; do
+        grep -Fxq "$p" "$packages_file" && bad_kernel+=("$p")
+    done
+    if (( ${#bad_kernel[@]} == 0 )); then
+        validate_ok "no Arch Linux kernel package is installed"
+    else
+        validate_fail "forbidden kernel packages installed: ${bad_kernel[*]}"
+    fi
+
+    # Required executables and kernel layout.
+    local exes=(/usr/lib/systemd/systemd /usr/bin/x /usr/bin/xinstall /usr/bin/xpm
+        /usr/bin/xpkg /bin/bash /usr/bin/sudo /usr/bin/nmcli /usr/bin/ssh
+        /usr/bin/objcopy /usr/bin/objdump /usr/bin/bootctl "$TARGET_SHELL")
+    for p in "${exes[@]}"; do
+        validate_run "executable present: $p" "${chroot_cmd[@]}" test -x "$p"
+    done
+    case "$DESKTOP" in
+        sway) validate_run "sway installed" "${chroot_cmd[@]}" test -x /usr/bin/sway ;;
+        hyprland) validate_run "hyprland installed" "${chroot_cmd[@]}" test -x /usr/bin/Hyprland ;;
+        niri) validate_run "niri installed" "${chroot_cmd[@]}" test -x /usr/bin/niri ;;
+        kde) validate_run "KDE Plasma installed" "${chroot_cmd[@]}" test -x /usr/bin/plasmashell ;;
+    esac
+    if [[ "$VIRT" == "yes" ]]; then
+        validate_run "QEMU installed" "${chroot_cmd[@]}" test -x /usr/bin/qemu-system-x86_64
+        validate_run "libvirt client installed" "${chroot_cmd[@]}" test -x /usr/bin/virsh
+    fi
+    local kdir="$mnt/usr/lib/kavrion/kernel"
+    local kcurrent=""
+    if [[ -L "$kdir/current" ]]; then
+        kcurrent="$(readlink -f "$kdir/current" 2>/dev/null || true)"
+    elif [[ -d "$kdir/current" ]]; then
+        kcurrent="$kdir/current"
+    else
+        kcurrent="$(find "$kdir" -mindepth 1 -maxdepth 1 -type d -name '*-kavrion' -print -quit 2>/dev/null || true)"
+    fi
+    if [[ -n "$kcurrent" && -s "$kcurrent/kernel.efi" && -s "$kcurrent/initramfs.cpio" ]]; then
+        validate_ok "Kavrion kernel layout present: ${kcurrent##*/}"
+    else
+        validate_fail "Kavrion kernel layout incomplete under /usr/lib/kavrion/kernel"
+    fi
+    validate_run "target /etc/kavrion/profile is kavrion" \
+        test "$(cat "$mnt/etc/kavrion/profile" 2>/dev/null)" = kavrion
+    validate_run "kernel policy installed" \
+        test -s "$mnt/usr/share/kavrion/kernel-policy/policy.toml"
+    validate_run "x info succeeds" "${chroot_cmd[@]}" /usr/bin/x info
+    if "${chroot_cmd[@]}" /usr/bin/x kernel list 2>/dev/null | grep -q '(KBI:'; then
+        validate_ok "x kernel list reports the KBI"
+    else
+        validate_fail "x kernel list reports the KBI"
+    fi
+
+    # Branding, locale, console and boot configuration.
+    validate_run "/etc/hostname matches configuration" \
+        test "$(cat "$mnt/etc/hostname" 2>/dev/null)" = "$HOST"
+    validate_run "/etc/hosts maps hostname" bash -c \
+        "grep -Eq '^127\.0\.1\.1[[:space:]]+${HOST//./\\.}\$' '$mnt/etc/hosts'"
+    for f in etc/os-release usr/lib/os-release; do
+        validate_run "$f carries Kavrion identity" bash -c \
+            "grep -q '^ID=kavrion\$' '$mnt/$f' && grep -q '^NAME=\"Kavrion\"\$' '$mnt/$f'"
+    done
+    validate_run "/etc/issue is present" test -s "$mnt/etc/issue"
+    validate_run "/etc/locale.conf matches configuration" \
+        test "$(cat "$mnt/etc/locale.conf" 2>/dev/null)" = "LANG=$LOCALE"
+    validate_run "/etc/vconsole.conf matches configuration" \
+        test "$(cat "$mnt/etc/vconsole.conf" 2>/dev/null)" = "KEYMAP=$KEYMAP"
+    validate_run "timezone target exists" test -e "$mnt/usr/share/zoneinfo/$TIMEZONE"
+    validate_run "/etc/localtime points at configured zone" bash -c \
+        "test \"\$(readlink '$mnt/etc/localtime')\" = '/usr/share/zoneinfo/$TIMEZONE'"
+    local want_locale
+    want_locale="$(printf '%s' "$LOCALE" | tr 'A-Z' 'a-z' | tr -d '-')"
+    if "${chroot_cmd[@]}" locale -a 2>/dev/null | tr 'A-Z' 'a-z' | tr -d '-' | grep -Fxq "$want_locale"; then
+        validate_ok "locale generated: $LOCALE"
+    else
+        validate_fail "locale generated: $LOCALE"
+    fi
+    validate_run "fstab mounts tmpfs /tmp without /boot" bash -c \
+        "grep -Eq '^tmpfs[[:space:]]+/tmp[[:space:]]+tmpfs' '$mnt/etc/fstab' && ! grep -Eq '[[:space:]]/boot[[:space:]]' '$mnt/etc/fstab'"
+    validate_run "/etc/kernel/cmdline matches plan" \
+        test "$(cat "$mnt/etc/kernel/cmdline" 2>/dev/null)" = "$CMDLINE"
+    validate_run "10-arch generator removed" \
+        test ! -e "$mnt/usr/lib/systemd/system-environment-generators/10-arch"
+    validate_run "hwdb.bin present" test -s "$mnt/etc/udev/hwdb.bin"
+    validate_run "systemd version branded 262.2-1-kavr" \
+        grep -aq '262.2-1-kavr' "$mnt/usr/lib/systemd/systemd"
+    validate_run "systemd machine type text applied" \
+        grep -aq 'Detected machine type' "$mnt/usr/lib/systemd/systemd"
+
+    # User, home, sudo and groups.
+    local uid home shell shadow_hash groups
+    if uid="$("${chroot_cmd[@]}" id -u "$USER" 2>/dev/null)"; then
+        validate_ok "user exists: $USER (uid $uid)"
+    else
+        validate_fail "user missing: $USER"
+        uid=""
+    fi
+    home="$("${chroot_cmd[@]}" getent passwd "$USER" 2>/dev/null | cut -d: -f6 || true)"
+    shell="$("${chroot_cmd[@]}" getent passwd "$USER" 2>/dev/null | cut -d: -f7 || true)"
+    if [[ -n "$home" && -d "$mnt$home" ]]; then
+        validate_ok "user home exists: $home"
+        if [[ -n "$uid" && "$(stat -c %u "$mnt$home" 2>/dev/null || true)" == "$uid" ]]; then
+            validate_ok "user home ownership matches"
+        else
+            validate_fail "user home ownership mismatch: $home"
+        fi
+    else
+        validate_fail "user home missing: $home"
+    fi
+    if [[ "$shell" == "$TARGET_SHELL" && -x "$mnt$shell" ]]; then
+        validate_ok "user shell matches: $shell"
+    else
+        validate_fail "user shell mismatch (got '${shell:-none}', expected $TARGET_SHELL)"
+    fi
+    shadow_hash="$("${chroot_cmd[@]}" getent shadow "$USER" 2>/dev/null | cut -d: -f2 || true)"
+    if [[ -n "$shadow_hash" && "$shadow_hash" != '!'* && "$shadow_hash" != '*'* ]]; then
+        validate_ok "user password hash is set"
+    else
+        validate_fail "user password is empty or locked"
+    fi
+    groups="$("${chroot_cmd[@]}" id -nG "$USER" 2>/dev/null || true)"
+    local need_groups=(wheel) g
+    for g in video render input audio; do
+        "${chroot_cmd[@]}" getent group "$g" >/dev/null 2>&1 && need_groups+=("$g")
+    done
+    if [[ "$VIRT" == "yes" ]]; then
+        need_groups+=(kvm libvirt)
+    fi
+    for g in "${need_groups[@]}"; do
+        if [[ " $groups " == *" $g "* ]]; then
+            validate_ok "user belongs to group: $g"
+        else
+            validate_fail "user missing from group: $g"
+        fi
+    done
+    if "${chroot_cmd[@]}" visudo -cf /etc/sudoers >/dev/null 2>&1; then
+        validate_ok "sudoers syntax is valid"
+    else
+        validate_fail "sudoers syntax check failed"
+    fi
+    validate_run "wheel sudo rule effective" bash -c \
+        "grep -REq '^[[:space:]]*%wheel[[:space:]]+ALL=\(ALL(:ALL)?\)[[:space:]]+ALL' '$mnt/etc/sudoers' '$mnt/etc/sudoers.d' 2>/dev/null"
+    if [[ -d "$mnt/usr/share/kavrion/scripts/skel" ]]; then
+        local rel
+        while IFS= read -r rel; do
+            [[ -z "$rel" ]] && continue
+            validate_run "home seeded: $rel" test -e "$mnt$home/$rel"
+        done < <(cd "$mnt/usr/share/kavrion/scripts/skel" && find . -mindepth 1 -maxdepth 2 | sed 's#^\./##')
+    fi
+
+    # Services.
+    unit_state() {
+        "${chroot_cmd[@]}" systemctl is-enabled "$1" 2>/dev/null | head -1 || true
+    }
+    validate_run "getty@tty1 enabled" test "$(unit_state getty@tty1.service)" = enabled
+    if [[ "$(unit_state serial-getty@ttyS0.service)" != "enabled" ]]; then
+        validate_ok "serial-getty@ttyS0 disabled"
+    else
+        validate_fail "serial-getty@ttyS0 disabled"
+    fi
+    validate_run "systemd-hwdb-update masked" \
+        test "$(unit_state systemd-hwdb-update.service)" = masked
+    validate_run "archlinux-keyring-wkd-sync timer masked" \
+        test "$(unit_state archlinux-keyring-wkd-sync.timer)" = masked
+    if [[ "$ENABLE_NM" == "1" ]]; then
+        validate_run "NetworkManager enabled" test "$(unit_state NetworkManager.service)" = enabled
+        validate_run "NetworkManager is not masked" \
+            test "$(unit_state NetworkManager.service)" != masked
+    else
+        validate_run "NetworkManager masked (opt-out)" \
+            test "$(unit_state NetworkManager.service)" = masked
+    fi
+    validate_run "NetworkManager DNS drop-in present" bash -c \
+        "grep -q '^dns=default\$' '$mnt/etc/NetworkManager/conf.d/10-kavrion-dns.conf' && grep -q '^rc-manager=file\$' '$mnt/etc/NetworkManager/conf.d/10-kavrion-dns.conf'"
+    if [[ "$PROFILE" == "full" ]]; then
+        for u in pipewire.service pipewire-pulse.service wireplumber.service; do
+            validate_run "user unit enabled: $u" \
+                "${chroot_cmd[@]}" systemctl --global is-enabled "$u"
+        done
+    fi
+    if [[ "$DESKTOP" == "kde" ]]; then
+        validate_run "sddm enabled" test "$(unit_state sddm.service)" = enabled
+        if [[ "$(unit_state plasmalogin.service)" != "enabled" ]]; then
+            validate_ok "plasmalogin not enabled"
+        else
+            validate_fail "plasmalogin not enabled"
+        fi
+    fi
+    if [[ "$VIRT" == "yes" ]]; then
+        validate_run "libvirtd.socket enabled" test "$(unit_state libvirtd.socket)" = enabled
+        validate_run "virtlogd.socket enabled" test "$(unit_state virtlogd.socket)" = enabled
+    fi
+    if [[ "${X_WIFI_USED:-0}" == "1" ]]; then
+        local nmfile copied=0
+        for nmfile in "$mnt"/etc/NetworkManager/system-connections/*.nmconnection; do
+            [[ -f "$nmfile" ]] || continue
+            copied=1
+            validate_run "WiFi profile copied: $(basename "$nmfile")" \
+                test "$(stat -c '%a %u' "$nmfile" 2>/dev/null)" = "600 0"
+        done
+        if (( copied )); then
+            validate_ok "WiFi profiles persisted"
+        else
+            validate_fail "WiFi was used but no profile was copied"
+        fi
+    fi
+
+    # Bootloader, KBI and initramfs fallback.
+    local kbi="" entry="$mnt/boot/loader/entries/kavrion.conf"
+    local bootx64="$mnt/boot/EFI/BOOT/BOOTX64.EFI"
+    local sb="$mnt/boot/EFI/systemd/systemd-bootx64.efi"
+    for f in "$bootx64" "$sb"; do
+        if [[ -s "$f" && "$(head -c 2 "$f" 2>/dev/null)" == "MZ" ]]; then
+            validate_ok "EFI binary present: ${f#$mnt}"
+        else
+            validate_fail "EFI binary missing or invalid: ${f#$mnt}"
+        fi
+    done
+    validate_run "loader.conf defaults to kavrion.conf" \
+        grep -Eq '^default[[:space:]]+kavrion\.conf$' "$mnt/boot/loader/loader.conf"
+    if [[ -f "$entry" ]]; then
+        validate_ok "KBI boot entry present"
+        local efi_path options
+        efi_path="$(awk '$1 == "efi" { print $2; exit }' "$entry")"
+        options="$(sed -n 's/^options[[:space:]]*//p' "$entry" | head -1)"
+        if [[ -n "$efi_path" && -s "$mnt/boot$efi_path" ]]; then
+            validate_ok "boot entry references existing KBI: $efi_path"
+            kbi="$mnt/boot$efi_path"
+        else
+            validate_fail "boot entry efi path is missing: ${efi_path:-none}"
+        fi
+        if [[ "$options" == "$CMDLINE" ]]; then
+            validate_ok "boot entry cmdline matches plan"
+        else
+            validate_fail "boot entry cmdline mismatch (got '$options')"
+        fi
+    else
+        validate_fail "KBI boot entry missing: /boot/loader/entries/kavrion.conf"
+    fi
+    local kbi_found
+    kbi_found="$(find "$mnt/boot/EFI/Linux" -maxdepth 1 -type f -name 'kavrion-*.efi' -print -quit 2>/dev/null || true)"
+    if [[ -n "$kbi_found" && -s "$kbi_found" ]]; then
+        validate_ok "KBI image present: ${kbi_found##*/}"
+        if objdump -h "$kbi_found" 2>/dev/null | grep -q '[.]kavrion'; then
+            validate_ok "KBI embeds the .kavrion initramfs section"
+        else
+            validate_fail "KBI lacks the .kavrion initramfs section"
+        fi
+    else
+        validate_fail "no Kavrion Boot Image in /boot/EFI/Linux"
+    fi
+    if [[ -n "$kcurrent" && -s "$kcurrent/initramfs.cpio" && -s "$mnt/boot/EFI/BOOT/initramfs.cpio" ]]; then
+        local pkg_hash boot_hash
+        pkg_hash="$(sha256sum "$kcurrent/initramfs.cpio" | cut -d' ' -f1)"
+        boot_hash="$(sha256sum "$mnt/boot/EFI/BOOT/initramfs.cpio" | cut -d' ' -f1)"
+        if [[ -n "$pkg_hash" && "$pkg_hash" == "$boot_hash" ]]; then
+            validate_ok "staged fallback initramfs matches kernel package"
+        else
+            validate_fail "staged fallback initramfs matches kernel package"
+        fi
+    else
+        validate_fail "fallback initramfs missing"
+    fi
+
+    rm -rf "$tmp"
+    if (( VALIDATION_FAILURES > 0 )); then
+        return 1
+    fi
+    return 0
+}
