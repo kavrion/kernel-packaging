@@ -7,8 +7,11 @@ tiene `Cargo.toml` y no se compila con `cargo`.
 
 Estado: ambos paquetes se empaquetan con `makepkg` y con `xpkg`
 (`tools/build-packages.sh`), que además genera el repositorio local
-`kavrion.db` con `kavrion-kernel`, la política, los scripts y `xpm`/`xpkg`. El
-instalador usa xpm y crea raíz ext4 + `systemd-boot` + KBI (UEFI only);
+`kavrion.db` con `kavrion-kernel`, la política, los scripts y
+`xpm`/`xpkg`/`xpm-aur`. El instalador usa xpm y crea raíz ext4 +
+`systemd-boot` + KBI (UEFI only); instala y valida `xpm-aur`, e intenta
+instalar `xfetch-core-bin`/`xtop-bin` vía `xpm-aur` como usuario normal si la
+red/AUR está disponible (no fatal por defecto; `X_AUR_TOOLS=0` lo omite).
 NetworkManager queda habilitado por defecto (opt-out por JSON o
 `KAVRION_ENABLE_NETWORKMANAGER=0`) y `installer/validate.sh` valida el target
 antes de `KAVRION_INSTALL_DONE`. El initramfs oficial y la entrada
@@ -24,6 +27,8 @@ instalación desde ella quedan pendientes de un host con `mkarchiso` y root.
 # En la raíz del workspace:
 source scripts/env.sh
 bash repos/kernel-packaging/tools/build-packages.sh
+# xpm-aur se empaqueta desde XPM_AUR_BIN, repos/xpm-aur o
+# cache/xpm/xpm-aur/bin/xpm-aur (por defecto 0.1.4-7).
 
 # Kernel Arch package (makepkg):
 cd repos/kernel-packaging

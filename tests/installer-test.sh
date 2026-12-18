@@ -28,6 +28,17 @@ check "dry-run reports the xpm backend" grep -q 'package:    xpm' <<< "$OUT"
 check "dry-run reports the ext4 root" grep -q 'root:       ext4' <<< "$OUT"
 check "dry-run reports the Kavrion kernel" grep -q 'kernel:     kavrion-kernel' <<< "$OUT"
 check "dry-run enables NetworkManager by default" grep -q 'network:    NetworkManager enabled' <<< "$OUT"
+check "dry-run requires xpm-aur alongside xpm and xpkg" \
+    grep -q 'tools:      xpm xpkg xpm-aur' <<< "$OUT"
+check "dry-run reports the default AUR tools" \
+    grep -q 'aur tools:  xfetch-core-bin xtop-bin (mode: auto)' <<< "$OUT"
+OUT_AUR="$(X_AUR_XFETCH=custom-fetch-bin X_AUR_XTOP=custom-top-bin X_INSTALL_JSON="$JSON" X_DRY=1 bash "$PKG/installer/install.sh" 2>&1)"
+check "AUR tools can be overridden with X_AUR_XFETCH/X_AUR_XTOP" \
+    grep -q 'custom-fetch-bin custom-top-bin' <<< "$OUT_AUR"
+OUT_AUR_OFF="$(X_AUR_TOOLS=0 X_INSTALL_JSON="$JSON" X_DRY=1 bash "$PKG/installer/install.sh" 2>&1)"
+check "X_AUR_TOOLS=0 is accepted in the plan" grep -q 'mode: 0' <<< "$OUT_AUR_OFF"
+check "invalid X_AUR_TOOLS value is rejected" bash -c \
+    "! X_AUR_TOOLS=maybe X_INSTALL_JSON='$JSON' X_DRY=1 bash '$PKG/installer/install.sh' >/dev/null 2>&1"
 OUT_NM_OFF="$(KAVRION_ENABLE_NETWORKMANAGER=0 X_INSTALL_JSON="$JSON" X_DRY=1 bash "$PKG/installer/install.sh" 2>&1)"
 check "NetworkManager can be opted out with the environment" \
     grep -q 'network:    NetworkManager masked' <<< "$OUT_NM_OFF"
@@ -91,6 +102,30 @@ check "installer guard exists and is sourced by xinstall" \
     bash -c "test -s '$PKG/installer/guard.sh' && grep -q 'guard.sh' '$PKG/installer/xinstall'"
 check "installer refuses installed systems by default" \
     grep -q 'kavrion_require_live_environment' "$PKG/installer/install.sh"
+check "installer requires xpm-aur from the local repo" \
+    grep -Fq 'local tools=(xpm xpkg xpm-aur)' "$PKG/installer/install.sh"
+check "installer installs AUR tools via xpm-aur as the user" \
+    grep -Fq 'xpm-aur -S --aur --needed --noconfirm' "$PKG/installer/install.sh"
+check "installer passes the no-alpm-hooks dir through sudo" \
+    grep -Fq 'XPM_ALPM_HOOKS_DIRS=/run/xpm/no-alpm-hooks' "$PKG/installer/install.sh"
+check "installer declares the AUR sudoers env_keep rule" \
+    grep -Fq 'Defaults env_keep += "XPM_ALPM_HOOKS_DIRS"' "$PKG/installer/install.sh"
+check "installer removes the temporary AUR sudoers drop-in" \
+    grep -Fq 'rm -f "$dropin"' "$PKG/installer/install.sh"
+check "AUR tool failure is reported without aborting by default" \
+    grep -Fq 'continuing without them' "$PKG/installer/install.sh"
+check "validation requires xpm-aur in the package list" \
+    grep -Fq 'kavrion-scripts xpm xpkg xpm-aur)' "$PKG/installer/validate.sh"
+check "validation requires the xpm-aur executable" \
+    grep -Fq '/usr/bin/xpm-aur' "$PKG/installer/validate.sh"
+check "validation runs xpm-aur --version" \
+    grep -Fq '/usr/bin/xpm-aur --version' "$PKG/installer/validate.sh"
+check "validation checks the temporary AUR sudoers drop-in is removed" \
+    grep -Fq 'temporary AUR sudoers drop-in removed' "$PKG/installer/validate.sh"
+check "build-packages packages xpm-aur" \
+    grep -Fq 'build_tool_package xpm-aur' "$PKG/tools/build-packages.sh"
+check "xpm-aur declares runtime dependencies" bash -c \
+    "grep -Fq 'xpm>=0.1.0-30' '$PKG/tools/build-packages.sh' && grep -Fq 'arch-install-scripts' '$PKG/tools/build-packages.sh' && grep -Fq 'base-devel: build AUR packages' '$PKG/tools/build-packages.sh'"
 
 if [[ "$FAIL" -ne 0 ]]; then
     echo "installer-test: failures detected"

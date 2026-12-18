@@ -3,7 +3,7 @@
 **Versión:** 0.9 · **Estado:** `kavrion-kernel` y `kavrion-kernel-policy`
 empaquetables con `makepkg` y con `xpkg`; `tools/build-packages.sh` genera el
 repositorio local `kavrion.db` con kernel, política, `kavrion-scripts` y
-`xpm`/`xpkg`; el initramfs oficial y el KBI arrancan en QEMU/OVMF hasta el
+`xpm`/`xpkg`/`xpm-aur`; el initramfs oficial y el KBI arrancan en QEMU/OVMF hasta el
 login prompt; el instalador `xinstall` usa xpm y crea raíz ext4 +
 `systemd-boot` + KBI (UEFI), con branding Kavrion, `hwdb.bin` pre-generado,
 `getty@tty1` habilitado y NetworkManager habilitado por defecto. La
@@ -109,8 +109,14 @@ lo publica en `/proc/cmdline`.
 `tools/build-packages.sh` prepara `artifacts/` y construye el `.xp` oficial
 con `xpkg kavrion kernel --artifacts ... --outdir ... --release <pkgrel>`, y
 construye con `xpkg build` los `.xp` de `kavrion-kernel-policy`,
-`kavrion-scripts`, `xpm` y `xpkg`; después copia los `.xp` al directorio del
-repositorio y ejecuta `xpkg repo-add kavrion.db <pkg>` por paquete.
+`kavrion-scripts`, `xpm`, `xpkg` y `xpm-aur`; después copia los `.xp` al
+directorio del repositorio y ejecuta `xpkg repo-add kavrion.db <pkg>` por
+paquete. `xpm-aur` se empaqueta desde `XPM_AUR_BIN`,
+`repos/xpm-aur/target/release/xpm-aur` o `cache/xpm/xpm-aur/bin/xpm-aur`
+(`0.1.4-7`) y declara `xpm>=0.1.0-30`, `git`, `xz`, `gcc-libs` y
+`arch-install-scripts`, con `base-devel`/`pacman` opcionales. El instalador lo
+trata como herramienta obligatoria y valida `/usr/bin/xpm-aur` y
+`xpm-aur --version`; `xfetch-core-bin`/`xtop-bin` son opcionales.
 `xpm sync` exige `<repo>.db`/`<repo>.files`, por lo que la base debe llamarse
 `kavrion.db` (no `kavrion.db.tar.zst`) y los `.xp` deben estar junto a ella.
 
@@ -325,7 +331,7 @@ con el directorio del kernel y con la metadata que consume `x`.
 - `iso/` aporta el perfil `mkarchiso`, `build-iso.sh`, `.bash_profile`,
   autologin de `getty@tty1` (drop-in y enlace en `getty.target.wants`) y el
   script de automatización (espera máxima de 120 s por red); `build-iso.sh`
-  verifica `kavrion.db`/`.files` y al menos 5 `.xp` y falla si no produce una
+  verifica `kavrion.db`/`.files` y al menos 6 `.xp` y falla si no produce una
   ISO no vacía. El live usa el kernel Arch `linux`, el sistema instalado arranca
   Kavrion.
 - Generaciones/rollback (`xgen`) y publicación `[x]` quedan pendientes.

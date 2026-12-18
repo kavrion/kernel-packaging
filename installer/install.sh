@@ -39,6 +39,7 @@ fi
 MNT=/mnt
 LOG="${X_INSTALL_LOG:-/tmp/kavrion-install.log}"
 PSEUDO_MOUNTED=0
+AUR_SUDOERS_DROPIN=""
 
 log() { printf '\033[1;34m::\033[0m %s\n' "$*" | tee -a "$LOG" >&2; }
 ok() { printf 'ok: %s\n' "$*" | tee -a "$LOG" >&2; }
@@ -72,6 +73,13 @@ KERNEL="$(jget kernel)"; KERNEL="${KERNEL:-kavrion-kernel}"
 BOOT="$(jget bootloader)"; BOOT="${BOOT:-systemd-boot}"
 ENC="$(jget encryption)"; ENC="${ENC:-no}"
 VIRT="$(jget virtualization)"; VIRT="${VIRT:-no}"
+AUR_TOOLS="${X_AUR_TOOLS:-auto}"
+case "${AUR_TOOLS,,}" in
+    auto|1|yes|true|on|0|no|false|off) ;;
+    *) die "invalid X_AUR_TOOLS value '$AUR_TOOLS' (use auto, 1 or 0)" ;;
+esac
+AUR_XFETCH="${X_AUR_XFETCH-xfetch-core-bin}"
+AUR_XTOP="${X_AUR_XTOP-xtop-bin}"
 NETWORKMANAGER="$(jget networkmanager)"
 if [[ -n "${KAVRION_ENABLE_NETWORKMANAGER:-}" ]]; then
     NETWORKMANAGER="$KAVRION_ENABLE_NETWORKMANAGER"
@@ -122,6 +130,8 @@ if [[ "$DRY" == "1" ]]; then
         echo "  network:    NetworkManager masked"
     fi
     echo "  package:    xpm (Arch mirrors + Kavrion repo $KAVRION_REPO_DIR)"
+    echo "  tools:      xpm xpkg xpm-aur"
+    echo "  aur tools:  ${AUR_XFETCH:-none} ${AUR_XTOP:-none} (mode: ${AUR_TOOLS,,})"
     echo "  kernel:     $KERNEL (systemd-boot + KBI)"
     echo "  extra args: ${KERNEL_PARAMS:-none}"
     exit 0
@@ -165,6 +175,10 @@ LIVE="$(live_disk)"
 
 cleanup() {
     local rc=$?
+    if [[ -n "${AUR_SUDOERS_DROPIN:-}" ]]; then
+        rm -f "$AUR_SUDOERS_DROPIN" 2>/dev/null || true
+        AUR_SUDOERS_DROPIN=""
+    fi
     unbind_pseudo || true
     if mountpoint -q "$MNT"; then
         umount -R "$MNT" 2>/dev/null || umount -Rl "$MNT" 2>/dev/null || true
@@ -410,7 +424,7 @@ install_packages() {
     mkdir -p "$MNT/etc/kavrion"
     printf 'kavrion\n' > "$MNT/etc/kavrion/profile"
 
-    local tools=(xpm xpkg) tool
+    local tools=(xpm xpkg xpm-aur) tool
     for tool in "${tools[@]}"; do
         if ! XPM_KAVRION=0 "$XPM_BIN" --config "$XPM_CONF" --no-confirm --no-color info "$tool" >/dev/null 2>&1; then
             die "package '$tool' is missing from the local Kavrion repository"
@@ -588,6 +602,14 @@ EOF
 dns=default
 rc-manager=file
 EOF
+    mkdir -p "$MNT/etc/tmpfiles.d"
+    cat > "$MNT/etc/tmpfiles.d/50-kavrion-drm.conf" <<'EOF'
+z /dev/dri 0755 root video -
+z /dev/dri/card0 0660 root video -
+z /dev/dri/renderD128 0660 root render -
+EOF
+    [[ -f "$DIR/70-kavrion-input.rules" ]] || die "installer input udev rule is missing"
+    install -Dm644 "$DIR/70-kavrion-input.rules" "$MNT/etc/udev/rules.d/70-kavrion-input.rules"
     if [[ "$ENABLE_NM" == "1" ]]; then
         arch-chroot "$MNT" test -f /usr/lib/systemd/system/NetworkManager.service || \
             die "NetworkManager package is not installed"
@@ -618,6 +640,127 @@ EOF
         arch-chroot "$MNT" systemctl enable libvirtd.socket virtlogd.socket >/dev/null
     fi
     network_persist_to_target "$MNT"
+}
+
+install_aur_tools() {
+    local mode="${AUR_TOOLS,,}"
+    local strict=0
+    if [[ "${KAVRION_AUR_TOOLS_STRICT:-0}" == "1" ]]; then
+        strict=1
+    fi
+    local -a aur_pkgs=()
+    if [[ -n "$AUR_XFETCH" ]]; then
+        aur_pkgs+=("$AUR_XFETCH")
+    fi
+    if [[ -n "$AUR_XTOP" ]]; then
+        aur_pkgs+=("$AUR_XTOP")
+    fi
+
+    case "$mode" in
+        0|no|false|off)
+            log "AUR tools skipped (X_AUR_TOOLS=$AUR_TOOLS)"
+            return 0
+            ;;
+    esac
+    if (( ${#aur_pkgs[@]} == 0 )); then
+        log "AUR tools skipped (X_AUR_XFETCH/X_AUR_XTOP are empty)"
+        return 0
+    fi
+    if [[ "$mode" == "auto" ]] && \
+       { [[ "${KAVRION_OFFLINE:-0}" == "1" ]] || [[ "${KAVRION_ARCH_REPO_URL:-}" == file:* ]]; }; then
+        log "AUR tools skipped (offline/custom Arch repository); xpm-aur remains installed"
+        return 0
+    fi
+    if ! arch-chroot "$MNT" test -x /usr/bin/xpm-aur; then
+        if (( strict )); then
+            die "xpm-aur is not executable in the target; cannot install AUR tools (${aur_pkgs[*]})"
+        fi
+        warn "xpm-aur is missing from the target; skipping AUR tools (${aur_pkgs[*]})"
+        return 0
+    fi
+    if ! arch-chroot "$MNT" test -x /usr/bin/sudo; then
+        warn "sudo is missing in the target; skipping AUR tools (${aur_pkgs[*]})"
+        if (( strict )); then
+            die "sudo is missing; cannot install AUR tools (${aur_pkgs[*]})"
+        fi
+        return 0
+    fi
+    if arch-chroot "$MNT" test -x /usr/bin/curl; then
+        if ! arch-chroot "$MNT" /usr/bin/curl -fsS --max-time 12 -o /dev/null \
+            https://aur.archlinux.org/ >/dev/null 2>&1; then
+            if [[ "$mode" == "auto" ]]; then
+                warn "AUR is unreachable; skipping AUR tools (${aur_pkgs[*]}); xpm-aur remains installed"
+                return 0
+            fi
+            warn "AUR probe failed; attempting AUR tools because X_AUR_TOOLS=$AUR_TOOLS"
+        fi
+    fi
+    if ! arch-chroot "$MNT" install -d -m 755 /run/xpm/no-alpm-hooks; then
+        warn "could not prepare /run/xpm/no-alpm-hooks; skipping AUR tools (${aur_pkgs[*]})"
+        if (( strict )); then
+            die "could not prepare /run/xpm/no-alpm-hooks for xpm-aur"
+        fi
+        return 0
+    fi
+
+    # Temporary passwordless sudo for the normal user (xpm-aur runs as user
+    # and calls sudo xpm). Remove it immediately after the transaction and on
+    # any early exit; XPM_ALPM_HOOKS_DIRS points xpm at an empty hook dir so
+    # pacman-style hooks do not run on the Kavrion kernel.
+    local dropin="$MNT/etc/sudoers.d/x-aur-install"
+    mkdir -p "$MNT/etc/sudoers.d"
+    AUR_SUDOERS_DROPIN="$dropin"
+    cat > "$dropin" <<'EOF'
+%wheel ALL=(ALL) NOPASSWD: ALL
+Defaults env_keep += "XPM_ALPM_HOOKS_DIRS"
+EOF
+    chmod 0440 "$dropin"
+    if ! arch-chroot "$MNT" visudo -cf /etc/sudoers >/dev/null 2>&1 || \
+       ! arch-chroot "$MNT" visudo -cf /etc/sudoers.d/x-aur-install >/dev/null 2>&1; then
+        rm -f "$dropin"
+        AUR_SUDOERS_DROPIN=""
+        warn "temporary sudoers drop-in failed validation; skipping AUR tools (${aur_pkgs[*]})"
+        if (( strict )); then
+            die "temporary sudoers drop-in failed validation"
+        fi
+        return 0
+    fi
+
+    local aur_rc=0 p
+    local -a missing_aur=()
+    set +e
+    arch-chroot "$MNT" runuser -u "$USER" -- env \
+        HOME="/home/$USER" USER="$USER" LOGNAME="$USER" \
+        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        XPM_ALPM_HOOKS_DIRS=/run/xpm/no-alpm-hooks \
+        /usr/bin/xpm-aur -S --aur --needed --noconfirm "${aur_pkgs[@]}" \
+        2>&1 | tee -a "$LOG"
+    aur_rc=${PIPESTATUS[0]}
+    set -e
+    rm -f "$dropin"
+    AUR_SUDOERS_DROPIN=""
+
+    if (( aur_rc != 0 )); then
+        if (( strict )); then
+            die "xpm-aur failed to install AUR tools (${aur_pkgs[*]}, rc=$aur_rc)"
+        fi
+        warn "xpm-aur failed to install AUR tools (${aur_pkgs[*]}, rc=$aur_rc); continuing without them"
+        warn "xpm-aur is installed; after boot run as $USER: xpm-aur -S --aur ${aur_pkgs[*]}"
+        return 0
+    fi
+    for p in "${aur_pkgs[@]}"; do
+        if ! arch-chroot "$MNT" /usr/bin/xpm query "$p" >/dev/null 2>&1; then
+            missing_aur+=("$p")
+        fi
+    done
+    if (( ${#missing_aur[@]} > 0 )); then
+        warn "xpm-aur reported success but xpm does not list: ${missing_aur[*]}"
+        if (( strict )); then
+            die "AUR tools missing from the xpm database: ${missing_aur[*]}"
+        fi
+        return 0
+    fi
+    ok "AUR tools installed via xpm-aur: ${aur_pkgs[*]}"
 }
 
 provision_system() {
@@ -663,6 +806,8 @@ log "== disk ready: ESP=$EFI root=$ROOTP"
 install_packages
 log "== configuring the system"
 configure_system
+log "== AUR tools via xpm-aur"
+install_aur_tools
 log "== provisioning Kavrion scripts"
 provision_system
 log "== installing systemd-boot and Kavrion Boot Image"

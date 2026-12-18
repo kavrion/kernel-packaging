@@ -15,8 +15,9 @@ de `linux`:
   sistema instalado.
 - `kavrion-scripts` aporta `x` (`x setup`, `x kernel sync`, `x kernel list`,
   `x info`, `x update`) y los scripts de `xinstall`.
-- `xpm` y `xpkg` se empaquetan en el repositorio local para que el sistema
-  instalado conserve las herramientas nativas.
+- `xpm`, `xpkg` y `xpm-aur` se empaquetan en el repositorio local para que el
+  sistema instalado conserve las herramientas nativas; `xpm-aur` es
+  obligatorio (helper AUR que tramita las transacciones por `xpm`).
 
 Restricciones actuales del kernel Kavrion que el instalador respeta:
 
@@ -96,8 +97,11 @@ x86_64 GNU/Linux`; `hostnamectl` muestra `Operating System: Kavrion` y
 3. `xpkg kavrion kernel --artifacts ... --outdir ... --release <pkgrel>`.
 4. `xpkg build -f policy/XBUILD` (`kavrion-kernel-policy`).
 5. `xpkg build -f scripts/XBUILD` (`kavrion-scripts`, que incluye `installer/`).
-6. Empaqueta los binarios `xpm` y `xpkg` construidos desde `repos/` como
-   paquetes `.xp` para el repositorio local.
+6. Empaqueta los binarios `xpm` y `xpkg` construidos desde `repos/` y
+   `xpm-aur` (`XPM_AUR_BIN`, `repos/xpm-aur` o el fixture de `cache/`) como
+   paquetes `.xp` para el repositorio local. `xpm-aur` declara
+   `xpm>=0.1.0-30`, `git`, `xz`, `gcc-libs` y `arch-install-scripts`, con
+   `base-devel`/`pacman` opcionales.
 7. Crea el repositorio local en `OUT_DIR/repo/`:
    - copia los `.xp` al directorio;
    - ejecuta `xpkg repo-add "$repo/kavrion.db" <pkg>` por paquete.
@@ -188,11 +192,12 @@ sobre la raíz en marcha. En el sistema instalado se usa `xpm` (por ejemplo
    - `filesystem`, `bash` y `archlinux-keyring` con `--scriptlets=skip`;
    - `base` con `--scriptlets=auto`;
    - `kavrion-kernel-policy` (datos), escribe `/etc/kavrion/profile=kavrion`;
-   - `xpm` y `xpkg` si están en el repo local;
+   - `xpm`, `xpkg` y `xpm-aur` si están en el repo local;
    - `kavrion-kernel` y `kavrion-scripts`;
    - listas `core.x86_64` + `full.x86_64` (solo perfil `full`) +
      `desktop-<escritorio>.x86_64` + `virtualization.x86_64` según elección.
-   Que falten las listas, `xpm`, `xpkg` o el repo local es fatal. Copia el
+   Que falten las listas, `xpm`, `xpkg`, `xpm-aur` o el repo local es fatal.
+   Copia el
    repositorio local al target (`/var/lib/kavrion/repo`) si ocupa <=512 MiB,
    salvo `KAVRION_COPY_REPO=0` explícito (avisa si no se copia). Crea el
    symlink `current` en `/usr/lib/kavrion/kernel/` si hay un directorio
@@ -233,9 +238,20 @@ sobre la raíz en marcha. En el sistema instalado se usa `xpm` (por ejemplo
    El usuario recibe shell y grupos `wheel`, `video`, `render`, `input` y
    `audio` (y `kvm`/`libvirt` con virtualización); si el usuario ya existía se
    corrigen shell y `wheel` con `usermod`. Los fallos al añadir grupos son
-   fatales (grupos inexistentes avisan). `sudoers` se valida con `visudo`, con
+   fatales (grupos inexistentes avisan).    `sudoers` se valida con `visudo`, con
    drop-in de respaldo si falla. El skel se siembra en el home. No hay
    instrumentación de debug en `install.sh`.
+   Tras configurar el sistema, `install_aur_tools` intenta instalar
+   `xfetch-core-bin` y `xtop-bin` (`X_AUR_XFETCH`/`X_AUR_XTOP`) vía `xpm-aur`
+   como el usuario normal si la red/AUR está disponible (`curl` a
+   `aur.archlinux.org`), salvo `X_AUR_TOOLS=0`, `KAVRION_OFFLINE=1` o repo
+   Arch `file://`. Crea un drop-in temporal `x-aur-install` con
+   `%wheel ALL=(ALL) NOPASSWD: ALL` y
+   `Defaults env_keep += "XPM_ALPM_HOOKS_DIRS"`, prepara
+   `/run/xpm/no-alpm-hooks` y lo elimina siempre al terminar (también en
+   `cleanup`). Un fallo se reporta con aviso claro y no aborta por defecto;
+   `KAVRION_AUR_TOOLS_STRICT=1` lo hace fatal. `xpm-aur` en sí es obligatorio
+   y su ausencia en el target es fatal.
 5. **Aprovisionamiento**: `arch-chroot /mnt /usr/bin/x setup` (con
    `X_ENABLE_NETWORKMANAGER` propagado) y `runuser -u <user> -- x setup
    --user`; los fallos de aprovisionamiento de sistema y usuario son fatales.
@@ -258,19 +274,20 @@ sobre la raíz en marcha. En el sistema instalado se usa `xpm` (por ejemplo
    - consulta de xpm (`--format tsv` con fallback plano), todos los paquetes
      obligatorios (`filesystem`, `bash`, `base`, `archlinux-keyring`,
      `kavrion-kernel-policy`, `kavrion-kernel`, `kavrion-scripts`, `xpm`,
-     `xpkg` y listas `core`/`full`/`desktop`/`virtualization`) y ausencia de
-     kernels Arch;
-   - ejecutables (systemd, `x`, `xinstall`, `xpm`, `xpkg`, bash, sudo, nmcli,
-     ssh, objcopy, objdump, bootctl, shell del usuario, binarios de
-     escritorio/virtualización), layout del kernel, `/etc/kavrion/profile`,
+     `xpkg`, `xpm-aur` y listas `core`/`full`/`desktop`/`virtualization`) y
+     ausencia de kernels Arch;
+   - ejecutables (systemd, `x`, `xinstall`, `xpm`, `xpkg`, `xpm-aur` con
+     `xpm-aur --version`, bash, sudo, nmcli, ssh, objcopy, objdump, bootctl,
+     shell del usuario, binarios de escritorio/virtualización), layout del
+     kernel, `/etc/kavrion/profile`,
      política, `x info` y `x kernel list`;
    - hostname/hosts, `os-release`/`issue`, locale/locale generado,
      `vconsole.conf`, timezone/localtime, `fstab`, cmdline, eliminación de
      `10-arch`, `hwdb.bin` y marcas del parche de systemd;
    - usuario (existencia, home y owner, shell, hash de contraseña, grupos
      `wheel`/`video`/`render`/`input`/`audio` y `kvm`/`libvirt` con
-     virtualización), sintaxis de sudoers y regla de `wheel`, semillas del
-     skel;
+     virtualización), sintaxis de sudoers, regla de `wheel`, ausencia del
+     drop-in temporal `x-aur-install`, semillas del skel;
    - servicios: `getty@tty1` habilitado, `serial-getty@ttyS0` no habilitado,
      `systemd-hwdb-update` y `archlinux-keyring-wkd-sync.timer` enmascarados,
      estado de NetworkManager según política (habilitado/no enmascarado o
@@ -345,7 +362,7 @@ instalado con el kernel Kavrion.
 - `iso/profiledef.sh` declara permisos de los ficheros del live;
 - `iso/build-iso.sh` construye antes el repositorio local con
   `tools/build-packages.sh`, verifica `kavrion.db`/`kavrion.files` y al menos
-  5 `.xp` en el repo preparado, superpone `xpm`, `xpkg`, `scripts/`,
+  6 `.xp` en el repo preparado, superpone `xpm`, `xpkg`, `scripts/`,
   `installer/` y el repo local en `airootfs`, ejecuta `mkarchiso` y falla si
   no se produce una ISO no vacía.
 
@@ -363,14 +380,16 @@ todavía); el sistema instalado es el que arranca con Kavrion y su initramfs.
   idempotencia y `x kernel list`;
 - `tests/installer-test.sh`: plan `X_DRY=1`, NetworkManager por defecto y
   opt-out (env y JSON), JSON con `jq`, rechazo de pacman/LUKS, listas sin
-  kernels Linux, guardas de validación/aprovisionamiento y hooks de la ISO;
+  kernels Linux, requisitos de `xpm-aur` y herramientas AUR opcionales,
+  guardas de validación/aprovisionamiento y hooks de la ISO;
 - validador de política y guardas de layout del kernel.
 
 Validación local realizada en QEMU/OVMF/KVM con la imagen de laboratorio:
 
 - `cargo test --workspace`, `cargo fmt --check` y `cargo clippy` (host y UEFI):
   OK; `tests/run.sh` de `kernel-packaging`: OK.
-- `tools/build-packages.sh` genera los 5 `.xp` y `kavrion.db`/`kavrion.files`.
+- `tools/build-packages.sh` genera los 6 `.xp` (incluido `xpm-aur`) y
+  `kavrion.db`/`kavrion.files`.
 - `xpm` sincroniza el repo local y resuelve/instala `kavrion-kernel`,
   `kavrion-kernel-policy` y `kavrion-scripts`.
 - **Instalación offline E2E (2026-12-17):** perfil `core` en QEMU/OVMF con

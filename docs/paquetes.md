@@ -72,9 +72,19 @@ CLI de aprovisionamiento y los scripts de `xinstall` (incluida la validación
 post-instalación `validate.sh`) descritos en
 [instalador-y-iso.md](instalador-y-iso.md).
 
-### xpm y xpkg (repositorio local)
+### xpm, xpkg y xpm-aur (repositorio local)
 
 `tools/build-packages.sh` empaqueta los binarios `xpm` y `xpkg` construidos
-desde los checkouts de integración en `.xp` para que el sistema instalado
-conserve el gestor y el constructor. El repositorio local se publica con
-`kavrion.db` y `kavrion.files` (nombres exactos que espera `xpm sync`).
+desde los checkouts de integración, y `xpm-aur` (`0.1.4-7`) desde
+`XPM_AUR_BIN`, `repos/xpm-aur/target/release/xpm-aur` o
+`cache/xpm/xpm-aur/bin/xpm-aur`. El repositorio local se publica con 6 `.xp`
+y `kavrion.db`/`kavrion.files` (nombres exactos que espera `xpm sync`).
+
+`xpm-aur` declara dependencias `xpm>=0.1.0-30`, `git`, `xz`, `gcc-libs` y
+`arch-install-scripts` (`arch-chroot` para builds en chroot); `base-devel` y
+`pacman` quedan como dependencias opcionales porque `base-devel` es un grupo y
+los builds en chroot instalan sus dependencias dentro de la raíz desechable.
+El instalador lo incluye en las herramientas obligatorias (`xpm`, `xpkg`,
+`xpm-aur`) y `validate.sh` comprueba el paquete, `/usr/bin/xpm-aur` y
+`xpm-aur --version`. `xfetch-core-bin` y `xtop-bin` se instalan opcionalmente
+vía `xpm-aur` como usuario normal si la red/AUR está disponible.

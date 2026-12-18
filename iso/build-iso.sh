@@ -88,8 +88,8 @@ for tool in kavrion.db kavrion.files; do
         exit 1
     }
 done
-if [[ "$(find "$profile/airootfs/root/kavrion/repo" -maxdepth 1 -name '*.xp' | wc -l)" -lt 5 ]]; then
-    echo "build-iso: staged Kavrion repository has fewer than 5 .xp packages" >&2
+if [[ "$(find "$profile/airootfs/root/kavrion/repo" -maxdepth 1 -name '*.xp' | wc -l)" -lt 6 ]]; then
+    echo "build-iso: staged Kavrion repository has fewer than 6 .xp packages" >&2
     exit 1
 fi
 

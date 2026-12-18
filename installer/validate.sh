@@ -63,7 +63,7 @@ validate_target() {
     fi
 
     local required=(filesystem bash base archlinux-keyring kavrion-kernel-policy
-        kavrion-kernel kavrion-scripts xpm xpkg)
+        kavrion-kernel kavrion-scripts xpm xpkg xpm-aur)
     local f p tok line
     for f in "$INSTALLER_DIR/packages/core.x86_64"; do
         [[ -f "$f" ]] || { validate_fail "missing package list $f"; continue; }
@@ -125,11 +125,18 @@ validate_target() {
 
     # Required executables and kernel layout.
     local exes=(/usr/lib/systemd/systemd /usr/bin/x /usr/bin/xinstall /usr/bin/xpm
-        /usr/bin/xpkg /bin/bash /usr/bin/sudo /usr/bin/nmcli /usr/bin/ssh
+        /usr/bin/xpkg /usr/bin/xpm-aur /bin/bash /usr/bin/sudo /usr/bin/nmcli /usr/bin/ssh
         /usr/bin/objcopy /usr/bin/objdump /usr/bin/bootctl "$TARGET_SHELL")
     for p in "${exes[@]}"; do
         validate_run "executable present: $p" "${chroot_cmd[@]}" test -x "$p"
     done
+    local aur_version=""
+    aur_version="$("${chroot_cmd[@]}" /usr/bin/xpm-aur --version 2>/dev/null | head -1 || true)"
+    if [[ "$aur_version" == xpm-aur\ * ]]; then
+        validate_ok "xpm-aur executable reports version ($aur_version)"
+    else
+        validate_fail "xpm-aur executable reports version (got '${aur_version:-none}')"
+    fi
     case "$DESKTOP" in
         sway) validate_run "sway installed" "${chroot_cmd[@]}" test -x /usr/bin/sway ;;
         hyprland) validate_run "hyprland installed" "${chroot_cmd[@]}" test -x /usr/bin/Hyprland ;;
@@ -254,6 +261,8 @@ validate_target() {
     fi
     validate_run "wheel sudo rule effective" bash -c \
         "grep -REq '^[[:space:]]*%wheel[[:space:]]+ALL=\(ALL(:ALL)?\)[[:space:]]+ALL' '$mnt/etc/sudoers' '$mnt/etc/sudoers.d' 2>/dev/null"
+    validate_run "temporary AUR sudoers drop-in removed" \
+        test ! -e "$mnt/etc/sudoers.d/x-aur-install"
     if [[ -d "$mnt/usr/share/kavrion/scripts/skel" ]]; then
         local rel
         while IFS= read -r rel; do
@@ -286,6 +295,10 @@ validate_target() {
     fi
     validate_run "NetworkManager DNS drop-in present" bash -c \
         "grep -q '^dns=default\$' '$mnt/etc/NetworkManager/conf.d/10-kavrion-dns.conf' && grep -q '^rc-manager=file\$' '$mnt/etc/NetworkManager/conf.d/10-kavrion-dns.conf'"
+    validate_run "DRM device permissions rule present" bash -c \
+        "grep -q '^z /dev/dri/card0 0660 root video' '$mnt/etc/tmpfiles.d/50-kavrion-drm.conf' && grep -q '^z /dev/dri/renderD128 0660 root render' '$mnt/etc/tmpfiles.d/50-kavrion-drm.conf'"
+    validate_run "input udev rule present" bash -c \
+        "test -f '$mnt/etc/udev/rules.d/70-kavrion-input.rules' && grep -q 'SUBSYSTEM==\"input\"' '$mnt/etc/udev/rules.d/70-kavrion-input.rules'"
     if [[ "$PROFILE" == "full" ]]; then
         for u in pipewire.service pipewire-pulse.service wireplumber.service; do
             validate_run "user unit enabled: $u" \

@@ -30,7 +30,8 @@ crate**: no tiene `Cargo.toml` y no se compila con `cargo`.
   escribe la entrada `systemd-boot` y el initramfs de fallback. No incluye
   `xgen`; las generaciones/rollback quedan como integración futura.
 - El instalador `xinstall` usa xpm con repos Arch + repositorio local
-  `kavrion` generado por `xpkg` (`.xp` + `kavrion.db`/`kavrion.files`). Crea
+  `kavrion` generado por `xpkg` (`.xp` + `kavrion.db`/`kavrion.files`),
+  incluidas `xpm`, `xpkg` y `xpm-aur` como herramientas obligatorias. Crea
   raíz ext4, instala paquetes, aprovisiona, instala `systemd-boot` + KBI y
   valida UEFI. No ofrece LUKS ni btrfs. `install.sh` aplica identidad Kavrion
   en `/etc/os-release`, `/usr/lib/os-release` e `/etc/issue`, elimina el
@@ -64,7 +65,7 @@ crate**: no tiene `Cargo.toml` y no se compila con `cargo`.
   valida en un chroot limpio.
 - `iso/` contiene el perfil `mkarchiso`, `build-iso.sh`, `.bash_profile` con
   autologin en `getty@tty1` y hooks de arranque del instalador; `build-iso.sh`
-  verifica `kavrion.db`/`.files` y al menos 5 `.xp` y falla si `mkarchiso` no
+  verifica `kavrion.db`/`.files` y al menos 6 `.xp` y falla si `mkarchiso` no
   produce una ISO no vacía. La ISO real desde el medio sigue pendiente de
   construirse en un host con `mkarchiso` y root.
 

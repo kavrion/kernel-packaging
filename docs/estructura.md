@@ -99,7 +99,7 @@ workspace de Cargo de la raíz.
 | `iso/airootfs/root/.bash_profile` | Ejecuta `.automated_script.sh` y lanza `xinstall` en `tty1` (salvo `auto`/`no_tui` en cmdline) |
 | `iso/airootfs/etc/systemd/system/getty@tty1.service.d/autologin.conf` | Autologin root en `tty1` (`agetty --autologin root --noclear`); enlace en `getty.target.wants` |
 | `iso/airootfs/root/.automated_script.sh` | Automatización del live; espera hasta 120 s por red y avisa si falla |
-| `iso/build-iso.sh` | Prepara el perfil, verifica `kavrion.db`/`.files` y >=5 `.xp`, ejecuta `mkarchiso` y falla si no hay ISO no vacía |
+| `iso/build-iso.sh` | Prepara el perfil, verifica `kavrion.db`/`.files` y >=6 `.xp`, ejecuta `mkarchiso` y falla si no hay ISO no vacía |
 | `tests/kernel-sync-test.sh` | Prueba KBI y entrada de arranque con ESP falsa |
 | `tests/installer-test.sh` | Prueba plan `X_DRY=1`, NetworkManager (defecto/opt-out/JSON), JSON con `jq`, listas, guardas de validación y hooks ISO |
 | `tests/sb-sign-test.sh` | Prueba `sb-sign.sh` con un PE mínimo y herramientas locales |
@@ -121,7 +121,7 @@ workspace
                 ├── kavrion-kernel .xp
                 ├── kavrion-kernel-policy .xp
                 ├── kavrion-scripts .xp
-                ├── xpm .xp / xpkg .xp
+                ├── xpm .xp / xpkg .xp / xpm-aur .xp
                 └── repo/{kavrion.db,kavrion.files,*.xp}
 
 xinstall (installer/install.sh)
@@ -130,6 +130,7 @@ xinstall (installer/install.sh)
         ├── xpm sync (Arch core/extra + file://repo local)
         ├── xpm install base + política + kavrion-kernel + scripts + perfil
         ├── branding Kavrion, hwdb.bin, systemd patch, getty y red (NM por defecto)
+        ├── xpm-aur (obligatorio) + AUR tools opcionales (xfetch/xtop)
         ├── x setup / x setup --user (fallos fatales)
         ├── bootctl install (systemd-boot en ESP) + x kernel sync (KBI)
         └── validate.sh (validate_target; aborta antes de KAVRION_INSTALL_DONE)

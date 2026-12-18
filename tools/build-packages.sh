@@ -98,8 +98,35 @@ find_xpm() {
     return 1
 }
 
+find_xpm_aur() {
+    if [[ -n "${XPM_AUR_BIN:-}" ]]; then
+        if [[ -x "${XPM_AUR_BIN}" ]]; then
+            printf '%s\n' "$XPM_AUR_BIN"; return 0
+        fi
+        echo "build-packages: XPM_AUR_BIN is not executable: $XPM_AUR_BIN" >&2
+        return 1
+    fi
+    local candidate
+    for candidate in \
+        "$workspace/repos/xpm-aur/target/release/xpm-aur" \
+        "$workspace/cache/xpm/xpm-aur/bin/xpm-aur"; do
+        if [[ -x "$candidate" ]]; then
+            printf '%s\n' "$candidate"; return 0
+        fi
+    done
+    candidate="$(command -v xpm-aur 2>/dev/null || true)"
+    if [[ -n "$candidate" && -x "$candidate" ]]; then
+        printf '%s\n' "$candidate"; return 0
+    fi
+    return 1
+}
+
 xpkg_bin="$(find_xpkg)" || { echo "build-packages: xpkg binary not found" >&2; exit 1; }
 xpm_bin="$(find_xpm)" || { echo "build-packages: xpm binary not found" >&2; exit 1; }
+xpm_aur_bin="$(find_xpm_aur)" || {
+    echo "build-packages: xpm-aur binary not found (set XPM_AUR_BIN or place it in repos/xpm-aur)" >&2
+    exit 1
+}
 
 # 1. Kernel UEFI artifact and official initramfs.
 if [[ "${KAVRION_SKIP_BUILD:-0}" != "1" ]]; then
@@ -140,6 +167,10 @@ echo "== xpkg: kavrion-scripts"
 
 build_tool_package() {
     local name="$1" bin="$2" version="$3" depends="$4"
+    local release="${5:-1}"
+    local description="${6:-Kavrion build of $name}"
+    local url="${7:-https://github.com/equislinux/$name}"
+    local optdepends="${8:-}"
     local recipe="$build_dir/recipe-$name"
     rm -rf "$recipe"
     mkdir -p "$recipe"
@@ -148,14 +179,15 @@ build_tool_package() {
 [package]
 name = "$name"
 version = "$version"
-release = 1
-description = "Kavrion build of $name"
-url = "https://github.com/equislinux/$name"
+release = $release
+description = "$description"
+url = "$url"
 license = ["GPL-3.0-or-later"]
 arch = ["x86_64"]
 
 [dependencies]
 depends = [$depends]
+optdepends = [$optdepends]
 
 [source]
 urls = []
@@ -166,12 +198,29 @@ set -e
 install -Dm755 "\$startdir/$name.bin" "\$pkgdir/usr/bin/$name"
 """
 EOF
-    echo "== xpkg: $name $version"
+    echo "== xpkg: $name $version-$release"
     "$xpkg_bin" -c "$xpkg_config" build -f "$recipe/XBUILD" --no-check
 }
 
+xpm_aur_version="${XPM_AUR_VERSION:-0.1.4}"
+xpm_aur_release="${XPM_AUR_RELEASE:-7}"
+xpm_aur_reported="$("$xpm_aur_bin" --version 2>/dev/null | awk '{print $2; exit}' || true)"
+if [[ -n "$xpm_aur_reported" && "$xpm_aur_reported" != "$xpm_aur_version" ]]; then
+    echo "build-packages: xpm-aur binary reports $xpm_aur_reported, expected $xpm_aur_version (set XPM_AUR_VERSION)" >&2
+    exit 1
+fi
+
 build_tool_package xpm "$xpm_bin" 0.1.1 '"glibc", "xz", "arch-install-scripts", "gnupg"'
 build_tool_package xpkg "$xpkg_bin" 0.1.0 '"glibc", "xz", "bzip2"'
+# xpm-aur needs arch-install-scripts (arch-chroot) for chroot builds; base-devel
+# and pacman stay optional because base-devel is a group and host builds are
+# opt-in, while chroot builds install build dependencies inside the root.
+build_tool_package xpm-aur "$xpm_aur_bin" "$xpm_aur_version" \
+    '"xpm>=0.1.0-30", "git", "xz", "gcc-libs", "arch-install-scripts"' \
+    "$xpm_aur_release" \
+    "Rust AUR helper for X Linux using xpm for package transactions" \
+    "https://github.com/equislinux/xpm-aur" \
+    '"base-devel: build AUR packages", "pacman: makepkg for AUR source builds"'
 
 # 2. Local Kavrion repository (xpm sync requires kavrion.db + kavrion.files).
 rm -f "$repo_dir"/*.xp "$repo_dir"/kavrion.db* "$repo_dir"/kavrion.files* "$repo_dir"/history.json
@@ -182,5 +231,11 @@ cp "$packages_dir"/*.xp "$repo_dir/"
         "$xpkg_bin" -c "$xpkg_config" repo-add "$repo_dir/kavrion.db" "$package" >/dev/null
     done
 )
-printf 'kavrion repo: %s (%s packages)\n' "$repo_dir" "$(find "$repo_dir" -maxdepth 1 -name '*.xp' | wc -l)"
+package_count="$(find "$repo_dir" -maxdepth 1 -name '*.xp' | wc -l)"
+if [[ "$package_count" -ne 6 ]]; then
+    echo "build-packages: expected 6 packages in $repo_dir, found $package_count" >&2
+    exit 1
+fi
+printf 'kavrion repo: %s (%s packages)\n' "$repo_dir" "$package_count"
 printf 'kernel: %s\n' "$packages_dir/kavrion-kernel-${pkgver}-${pkgrel}-x86_64.xp"
+printf 'xpm-aur: %s\n' "$packages_dir/xpm-aur-${xpm_aur_version}-${xpm_aur_release}-x86_64.xp"

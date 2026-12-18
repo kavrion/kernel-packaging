@@ -51,7 +51,7 @@ Validación local del workspace y del empaquetado: `cargo test --workspace`,
 # Desde la raíz del workspace (repos/xpm y repos/xpkg disponibles):
 bash repos/kernel-packaging/tools/build-packages.sh
 # Salida por defecto: cache/kavrion-repo/
-#   packages/*.xp          kavrion-kernel, policy, scripts, xpm, xpkg
+#   packages/*.xp          kavrion-kernel, policy, scripts, xpm, xpkg, xpm-aur
 #   repo/kavrion.db        base de sincronización de xpm
 #   repo/kavrion.files
 #   repo/*.xp
@@ -64,8 +64,10 @@ falta (usar `KAVRION_SKIP_BUILD=1` para reutilizarlos), y empaqueta con
 - `xpkg kavrion kernel --artifacts ... --outdir ... --release <pkgrel>`;
 - `xpkg build -f policy/XBUILD`;
 - `xpkg build -f scripts/XBUILD`;
-- `xpkg build` de recetas temporales para los binarios `xpm`/`xpkg`;
-- `xpkg repo-add repo/kavrion.db <pkg>` por cada `.xp`.
+- `xpkg build` de recetas temporales para los binarios `xpm`, `xpkg` y
+  `xpm-aur` (con `xpm>=0.1.0-30`, `git`, `xz`, `gcc-libs`,
+  `arch-install-scripts` y `base-devel`/`pacman` opcionales);
+- `xpkg repo-add repo/kavrion.db <pkg>` por cada `.xp` (6 paquetes).
 
 `xpm sync` exige `<repo>.db` y `<repo>.files`; por eso el nombre es
 `kavrion.db` (no `kavrion.db.tar.zst`) y los `.xp` deben copiarse junto a la
@@ -115,8 +117,12 @@ autoinstalación falla con código distinto de cero si se pidió pero faltan
   dualboot;
 - sincroniza Arch `core`/`extra` y el repositorio local `kavrion` con xpm;
 - instala `base`, la política, `kavrion-kernel`, `kavrion-scripts`, `xpm`,
-  `xpkg` y las listas del perfil (`core`/`full`) y escritorio/virtualización
-  elegidos;
+  `xpkg`, `xpm-aur` y las listas del perfil (`core`/`full`) y
+  escritorio/virtualización elegidos;
+- intenta instalar `xfetch-core-bin` y `xtop-bin` vía `xpm-aur` como usuario
+  normal cuando la red/AUR está disponible (avisos claros y no fatal por
+  defecto; `X_AUR_TOOLS=0` lo omite, `X_AUR_XFETCH`/`X_AUR_XTOP` cambian los
+  paquetes y `KAVRION_AUR_TOOLS_STRICT=1` hace fatal el fallo);
 - aplica branding Kavrion (`/etc/os-release`, `/usr/lib/os-release`,
   `/etc/issue`), elimina el generador `10-arch`, enmascara
   `archlinux-keyring-wkd-sync.timer`, parchea systemd a `262.2-1-kavr` y
@@ -185,7 +191,7 @@ bash repos/kernel-packaging/iso/build-iso.sh
 
 Requiere `mkarchiso` (archiso), root/CAP_SYS_ADMIN, `xorriso`,
 `squashfs-tools`, `dosfstools` y `mtools`. El script construye el repositorio
-local, verifica `kavrion.db`/`kavrion.files` y al menos 5 `.xp` en el repo
+local, verifica `kavrion.db`/`kavrion.files` y al menos 6 `.xp` en el repo
 preparado, superpone herramientas/scripts/instalador en `airootfs` (incluidos
 `.bash_profile`, autologin de `getty@tty1` y enlace
 `getty.target.wants/getty@tty1.service`) y ejecuta `mkarchiso`; falla si no se

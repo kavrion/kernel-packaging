@@ -24,8 +24,10 @@ compila con `cargo` y no contiene código de kernel.
 - [`../scripts/XBUILD`](../scripts/XBUILD) empaqueta `kavrion-scripts` (CLI
   `x`, fases de aprovisionamiento y scripts de `xinstall`).
 - [`../tools/build-packages.sh`](../tools/build-packages.sh) construye con
-  `xpkg` todos los `.xp` (kernel, política, scripts, `xpm`, `xpkg`) y el
-  repositorio local `kavrion.db`/`kavrion.files` para xpm.
+  `xpkg` los 6 `.xp` (kernel, política, scripts, `xpm`, `xpkg`, `xpm-aur`) y
+  el repositorio local `kavrion.db`/`kavrion.files` para xpm. `xpm-aur`
+  declara `xpm>=0.1.0-30`, `git`, `xz`, `gcc-libs` y `arch-install-scripts`,
+  con `base-devel`/`pacman` como opcionales.
 - [`../installer/`](../installer/) contiene `xinstall` adaptado a Kavrion:
   UEFI + GPT (ESP FAT32 + raíz ext4), xpm con Arch + repo local,
   aprovisionamiento con `x`, y arranque `systemd-boot` + KBI. `install.sh`
@@ -36,15 +38,20 @@ compila con `cargo` y no contiene código de kernel.
   habilita `getty@tty1`, deshabilita `serial-getty@ttyS0` y escribe
   `/etc/NetworkManager/conf.d/10-kavrion-dns.conf`; NetworkManager queda
   habilitado por defecto y se desactiva con `"networkmanager":"no"` en el JSON
-  o `KAVRION_ENABLE_NETWORKMANAGER=0`. Los fallos de aprovisionamiento son
-  fatales y `installer/validate.sh` valida el target antes de
-  `KAVRION_INSTALL_DONE`. Los perfiles de paquetes son `core`/`full` con
+  o `KAVRION_ENABLE_NETWORKMANAGER=0`. Instala `xpm-aur` como herramienta
+  obligatoria y, si la red/AUR está disponible, instala `xfetch-core-bin` y
+  `xtop-bin` con `xpm-aur` como usuario normal (aviso claro y no fatal por
+  defecto; `X_AUR_XFETCH`/`X_AUR_XTOP` cambian los paquetes,
+  `X_AUR_TOOLS=0` lo omite y `KAVRION_AUR_TOOLS_STRICT=1` lo hace fatal).
+  Los fallos de aprovisionamiento son fatales y `installer/validate.sh`
+  valida el target antes de `KAVRION_INSTALL_DONE`. Los perfiles de paquetes
+  son `core`/`full` con
   escritorios `sway`/`hyprland`/`niri`/`kde` y virtualización opcional; la
   autoinstalación acepta `KAVRION_AUTO=1` o `kavrion.auto=1`/`xauto=1` y un
   disco `cidata`.
 - [`../iso/`](../iso/) contiene el perfil `mkarchiso` y `build-iso.sh` con
   `.bash_profile`, autologin en `getty@tty1` y verificación del repo
-  (`kavrion.db`/`.files` y al menos 5 `.xp`); la ISO real desde el medio sigue
+  (`kavrion.db`/`.files` y al menos 6 `.xp`); la ISO real desde el medio sigue
   pendiente de un host con `mkarchiso` y root.
 - [`../tests/run.sh`](../tests/run.sh) valida sintaxis (incluido
   `installer/validate.sh`), compila el initramfs, ejecuta
@@ -115,7 +122,7 @@ compila con `cargo` y no contiene código de kernel.
 | [`../policy/policy.toml`](../policy/policy.toml) | Política | Perfiles, reglas, hooks, acciones y módulos | Para cambiar bloqueos/perfiles |
 | [`../scripts/`](../scripts/) | Aprovisionamiento | CLI `x`, fases root/user, helpers de xpm y KBI | Para cambiar `x setup`/`x kernel sync` |
 | [`../installer/`](../installer/) | `xinstall` | Configurador, autoinstalación, `install.sh`, `validate.sh`, listas | Para cambiar la instalación |
-| [`../tools/build-packages.sh`](../tools/build-packages.sh) | Empaquetado xpkg | `.xp` de kernel/política/scripts/xpm/xpkg y repo local | Para publicar/probar paquetes |
+| [`../tools/build-packages.sh`](../tools/build-packages.sh) | Empaquetado xpkg | `.xp` de kernel/política/scripts/xpm/xpkg/xpm-aur y repo local | Para publicar/probar paquetes |
 | [`../iso/`](../iso/) | Perfil ISO | `profiledef.sh`, `packages.x86_64`, GRUB, `build-iso.sh` | Para construir el medio live |
 | [`../tests/run.sh`](../tests/run.sh) | Pruebas locales | Sintaxis, initramfs, sintexis KBI/instalador, esquema, shasum, guardas y `sb-sign-test.sh` | Antes de tocar el empaquetado |
 | [`../tests/kernel-sync-test.sh`](../tests/kernel-sync-test.sh) | Prueba KBI | KBI, `.kavrion`, entrada `systemd-boot`, idempotencia | Al tocar `x kernel sync` |
