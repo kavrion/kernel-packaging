@@ -768,10 +768,32 @@ provision_system() {
     arch-chroot "$MNT" env X_PKG_BACKEND=xpm X_HW_AUTO=0 \
         X_ENABLE_NETWORKMANAGER="$ENABLE_NM" \
         /usr/bin/x setup || die "system provisioning failed"
-    arch-chroot "$MNT" runuser -u "$USER" -- env HOME="/home/$USER" \
-        USER="$USER" LOGNAME="$USER" \
-        X_PKG_BACKEND=xpm X_HW_AUTO=0 /usr/bin/x setup --user || \
+    local -a user_env=(HOME="/home/$USER" "USER=$USER" "LOGNAME=$USER"
+        X_PKG_BACKEND=xpm X_HW_AUTO=0)
+    local hypr_dropin=""
+    if [[ "$DESKTOP" == "hyprland" ]]; then
+        hypr_dropin="$MNT/etc/sudoers.d/x-hypr-install"
+        mkdir -p "$MNT/etc/sudoers.d"
+        printf '%%wheel ALL=(ALL) NOPASSWD: ALL\n' > "$hypr_dropin"
+        chmod 0440 "$hypr_dropin"
+        if ! arch-chroot "$MNT" visudo -cf /etc/sudoers.d/x-hypr-install >/dev/null 2>&1; then
+            rm -f "$hypr_dropin"
+            die "temporary Hyprland sudoers drop-in failed validation"
+        fi
+        AUR_SUDOERS_DROPIN="$hypr_dropin"
+        user_env+=(X_HYPRLAND=1 X_HYPR_SKIP_PACKAGES="${X_HYPR_SKIP_PACKAGES:-1}"
+            X_HYPR_CONFIG=/usr/share/x/config)
+    fi
+    if ! arch-chroot "$MNT" runuser -u "$USER" -- env "${user_env[@]}" \
+        /usr/bin/x setup --user; then
+        rm -f "$hypr_dropin"
+        AUR_SUDOERS_DROPIN=""
         die "user provisioning failed"
+    fi
+    if [[ -n "$hypr_dropin" ]]; then
+        rm -f "$hypr_dropin"
+        AUR_SUDOERS_DROPIN=""
+    fi
 }
 
 install_boot() {

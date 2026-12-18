@@ -139,7 +139,11 @@ validate_target() {
     fi
     case "$DESKTOP" in
         sway) validate_run "sway installed" "${chroot_cmd[@]}" test -x /usr/bin/sway ;;
-        hyprland) validate_run "hyprland installed" "${chroot_cmd[@]}" test -x /usr/bin/Hyprland ;;
+        hyprland)
+            validate_run "hyprland installed" "${chroot_cmd[@]}" test -x /usr/bin/Hyprland
+            validate_run "hyprland config deployed" test -f "$mnt/home/$USER/.config/hypr/hyprland.lua"
+            validate_run "hyprland shell deployed" test -f "$mnt/home/$USER/.config/hypr/scripts/quickshell/Shell.qml"
+            ;;
         niri) validate_run "niri installed" "${chroot_cmd[@]}" test -x /usr/bin/niri ;;
         kde) validate_run "KDE Plasma installed" "${chroot_cmd[@]}" test -x /usr/bin/plasmashell ;;
     esac
@@ -263,6 +267,8 @@ validate_target() {
         "grep -REq '^[[:space:]]*%wheel[[:space:]]+ALL=\(ALL(:ALL)?\)[[:space:]]+ALL' '$mnt/etc/sudoers' '$mnt/etc/sudoers.d' 2>/dev/null"
     validate_run "temporary AUR sudoers drop-in removed" \
         test ! -e "$mnt/etc/sudoers.d/x-aur-install"
+    validate_run "temporary Hyprland sudoers drop-in removed" \
+        test ! -e "$mnt/etc/sudoers.d/x-hypr-install"
     if [[ -d "$mnt/usr/share/kavrion/scripts/skel" ]]; then
         local rel
         while IFS= read -r rel; do
