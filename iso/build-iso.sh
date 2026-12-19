@@ -1,4 +1,10 @@
 #!/usr/bin/env bash
+# LEGACY: mkarchiso profile builder kept for historical reference.
+# The official ISO generator for Kavrion / X Linux is mkxiso
+# (<workspace>/mkxiso/mkxiso, see mkxiso/README.md). This script is not the
+# release ISO path; new ISO work must target mkxiso. It is retained only so
+# existing lab profiles keep working during the transition.
+#
 # Build the Kavrion live installer ISO with mkarchiso.
 #
 # Usage: iso/build-iso.sh [OUT_DIR]
@@ -50,6 +56,7 @@ ln -sfn /usr/lib/systemd/system/NetworkManager.service \
     "$profile/airootfs/etc/systemd/system/multi-user.target.wants/NetworkManager.service"
 
 # Live xpm configuration (not used for the target; installer writes its own).
+# Signatures are required and no test mirror or insecure sig_level is used.
 cat > "$profile/airootfs/etc/xpm.conf" <<'EOF'
 [options]
 root_dir = "/"
@@ -57,8 +64,15 @@ db_path = "/var/lib/xpm"
 cache_dir = "/var/cache/xpm/pkg"
 log_file = "/var/log/xpm.log"
 gpg_dir = "/etc/xpm/gnupg"
-sig_level = "never"
-database_sig_level = "never"
+arch_keyring_dir = "/etc/pacman.d/gnupg"
+sig_level = "required"
+database_sig_level = "required"
+arch_repositories = true
+arch_mirrors = [
+  "https://geo.mirror.pkgbuild.com/$repo/os/$arch",
+  "https://fastly.mirror.pkgbuild.com/$repo/os/$arch",
+  "https://mirror.rackspace.com/archlinux/$repo/os/$arch",
+]
 color = false
 parallel_downloads = 5
 shell_integration = false
@@ -66,19 +80,29 @@ alpm_hooks = false
 [[repo]]
 name = "kavrion"
 server = ["file:///root/kavrion/repo"]
-sig_level = "never"
-database_sig_level = "never"
+sig_level = "required"
+database_sig_level = "required"
 [[repo]]
 name = "core"
 server = ["https://geo.mirror.pkgbuild.com/$repo/os/$arch"]
+sig_level = "required"
+database_sig_level = "optional"
 [[repo]]
 name = "extra"
 server = ["https://geo.mirror.pkgbuild.com/$repo/os/$arch"]
+sig_level = "required"
+database_sig_level = "optional"
+[[repo]]
+name = "multilib"
+server = ["https://geo.mirror.pkgbuild.com/$repo/os/$arch"]
+sig_level = "required"
+database_sig_level = "optional"
 EOF
 
+echo "build-iso: WARNING: legacy mkarchiso profile; the official ISO generator is mkxiso" >&2
 if ! command -v mkarchiso >/dev/null 2>&1; then
     echo "build-iso: mkarchiso not found; profile staged at $profile" >&2
-    echo "build-iso: install archiso and rerun as root" >&2
+    echo "build-iso: use mkxiso instead, or install archiso and rerun as root" >&2
     exit 1
 fi
 

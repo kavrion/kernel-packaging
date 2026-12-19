@@ -10,20 +10,24 @@ umask 022
 #   X_INSTALL_JSON  config path (default /tmp/x-install.json)
 #   X_DRY=1         validate and print the plan only
 #   X_AUTO=1        unattended mode (autoinstall.sh)
-#   KAVRION_REPO_DIR  local Kavrion repository (default /run/kavrion/repo)
-#   X_KAVRION_SIGLEVEL signature level for Arch repos (default required)
+#   KAVRION_REPO_DIR  local signed Kavrion repository (default /run/kavrion/repo)
 #   KAVRION_ARCH_REPO_URL  file:///https:// Arch repository URL (offline/tests)
+#   KAVRION_REPO_PUBLIC_KEY  public key for the signed Kavrion repository
 #   KAVRION_OFFLINE=1 skip the online network check
-#   X_KAVRION_INSECURE=1 allow sig_level=never when no keyring exists
 #   KAVRION_ENABLE_NETWORKMANAGER=0|1 override NetworkManager enablement
 #     (default: enabled; the JSON "networkmanager" field also selects it)
+#
+# Signature verification is required for the Kavrion repository and official
+# Arch packages; there is no insecure/unverified fallback.
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$DIR/ui.sh"
 source "$DIR/network.sh"
+source "$DIR/xpm_conf.sh"
+source "$DIR/desktop.sh"
 source "$DIR/validate.sh"
 source "$DIR/guard.sh"
-INSTALLER_DIR="$DIR"
+export INSTALLER_DIR="$DIR"
 
 JSON="${X_INSTALL_JSON:-/tmp/x-install.json}"
 DRY="${X_DRY:-0}"
@@ -40,6 +44,7 @@ MNT=/mnt
 LOG="${X_INSTALL_LOG:-/tmp/kavrion-install.log}"
 PSEUDO_MOUNTED=0
 AUR_SUDOERS_DROPIN=""
+declare -a AUR_PACKAGES=()
 
 log() { printf '\033[1;34m::\033[0m %s\n' "$*" | tee -a "$LOG" >&2; }
 ok() { printf 'ok: %s\n' "$*" | tee -a "$LOG" >&2; }
@@ -95,7 +100,6 @@ ESP_SIZE="$(jget esp_size)"; ESP_SIZE="${ESP_SIZE:-2}"
 MIN_SIZE="$(jget min_size)"; MIN_SIZE="${MIN_SIZE:-8}"
 KERNEL_PARAMS="$(jget kernel_params)"
 XPM_BIN="${XPM_BIN:-xpm}"
-SIG_LEVEL="${X_KAVRION_SIGLEVEL:-required}"
 
 [[ -n "$DISK" && -n "$HOST" && -n "$USER" ]] || die "incomplete JSON config"
 [[ "$BACKEND" == "xpm" ]] || die "invalid backend '$BACKEND' (Kavrion installs with xpm)"
@@ -106,7 +110,7 @@ SIG_LEVEL="${X_KAVRION_SIGLEVEL:-required}"
 [[ "$ESP_SIZE" =~ ^([1-9]|10)$ ]] || die "esp_size must be 1..10 GiB"
 [[ "$MIN_SIZE" =~ ^[0-9]+$ ]] || die "min_size must be a number of GiB"
 [[ "$PROFILE" == "full" || "$PROFILE" == "core" ]] || die "invalid profile '$PROFILE'"
-case "$DESKTOP" in none|sway|hyprland|niri|kde) ;; *) die "invalid desktop '$DESKTOP'" ;; esac
+case "$DESKTOP" in none|sway|hyprland|niri|kde|gnome) ;; *) die "invalid desktop '$DESKTOP'" ;; esac
 case "$VIRT" in yes|no) ;; *) die "invalid virtualization '$VIRT'" ;; esac
 [[ "$HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$ ]] || die "invalid hostname"
 [[ "$USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "invalid username"
@@ -129,7 +133,8 @@ if [[ "$DRY" == "1" ]]; then
     else
         echo "  network:    NetworkManager masked"
     fi
-    echo "  package:    xpm (Arch mirrors + Kavrion repo $KAVRION_REPO_DIR)"
+    echo "  package:    xpm (Arch mirrors + signed Kavrion repo $KAVRION_REPO_DIR)"
+    echo "  signatures: required (Kavrion repo + Arch packages)"
     echo "  tools:      xpm xpkg xpm-aur"
     echo "  aur tools:  ${AUR_XFETCH:-none} ${AUR_XTOP:-none} (mode: ${AUR_TOOLS,,})"
     echo "  kernel:     $KERNEL (systemd-boot + KBI)"
@@ -150,6 +155,36 @@ command -v "$XPM_BIN" >/dev/null 2>&1 || die "xpm is not available in the live e
 command -v sgdisk >/dev/null 2>&1 || die "sgdisk (gptfdisk) is not available in the live environment"
 command -v mkfs.vfat >/dev/null 2>&1 || die "mkfs.vfat (dosfstools) is not available in the live environment"
 command -v mkfs.ext4 >/dev/null 2>&1 || die "mkfs.ext4 (e2fsprogs) is not available in the live environment"
+command -v gpg >/dev/null 2>&1 || die "gpg (gnupg) is not available in the live environment"
+command -v objcopy >/dev/null 2>&1 || die "objcopy (binutils) is not available in the live environment"
+command -v objdump >/dev/null 2>&1 || die "objdump (binutils) is not available in the live environment"
+
+# Refuse unsigned repositories before touching the disk. The default signing
+# level is required and there is no insecure fallback.
+preflight_kavrion_repo() {
+    local repo="$KAVRION_REPO_DIR" key="" candidate
+    [[ -f "$repo/kavrion.db" ]] || die "missing local Kavrion repository at $repo (kavrion.db)"
+    if [[ -n "${KAVRION_REPO_PUBLIC_KEY:-}" ]]; then
+        key="$KAVRION_REPO_PUBLIC_KEY"
+    else
+        for candidate in "$repo/kavrion.pub" "$repo/kavrion.asc" "$repo/kavrion.gpg" \
+                         "$repo/trustedkeys.gpg" "$repo/signing.pub"; do
+            if [[ -s "$candidate" ]]; then
+                key="$candidate"
+                break
+            fi
+        done
+    fi
+    [[ -s "$key" ]] || die "signed Kavrion repository requires its public key at $repo/kavrion.pub (or set KAVRION_REPO_PUBLIC_KEY)"
+    [[ -s "$repo/kavrion.db.sig" ]] || die "Kavrion repository database is unsigned (missing $repo/kavrion.db.sig); build it with tools/build-packages.sh and KAVRION_REPO_SIGN_KEY"
+    [[ -s "$repo/kavrion.files.sig" ]] || die "Kavrion files database is unsigned (missing $repo/kavrion.files.sig)"
+    local pkg
+    for pkg in "$repo"/*.xp; do
+        [[ -e "$pkg" ]] || continue
+        [[ -s "$pkg.sig" ]] || die "packages in the Kavrion repository are not signed: missing ${pkg##*/}.sig"
+    done
+}
+preflight_kavrion_repo
 
 partdev() {
     local name="${1##*/}"
@@ -227,89 +262,103 @@ unbind_pseudo() {
     return "$failed"
 }
 
-write_xpm_conf() {
-    local file="$1" root="$2" cache="$3" repo_url="$4" sig="$5"
-    local prefix="${root%/}"
-    [[ "$prefix" == "/" ]] && prefix=""
-    {
-        printf '[options]\n'
-        printf 'root_dir = "%s"\n' "$root"
-        printf 'db_path = "%s/var/lib/xpm"\n' "$prefix"
-        printf 'cache_dir = "%s"\n' "$cache"
-        printf 'log_file = "%s/var/log/xpm.log"\n' "$prefix"
-        printf 'gpg_dir = "%s/etc/xpm/gnupg"\n' "$prefix"
-        printf 'mirror_pacman = false\n'
-        printf 'shell_integration = false\n'
-        printf 'sig_level = "%s"\n' "$sig"
-        printf 'database_sig_level = "optional"\n'
-        printf 'architecture = "x86_64"\n'
-        printf 'color = false\n'
-        printf 'parallel_downloads = 10\n'
-        if [[ -n "$repo_url" ]]; then
-            printf '\n[[repo]]\n'
-            printf 'name = "kavrion"\n'
-            printf 'server = [\n    "%s",\n]\n' "$repo_url"
-            printf 'sig_level = "never"\n'
-            printf 'database_sig_level = "never"\n'
-        fi
-        if [[ -n "${KAVRION_ARCH_REPO_URL:-}" ]]; then
-            printf '\n[[repo]]\n'
-            printf 'name = "arch"\n'
-            printf 'server = [\n    "%s",\n]\n' "$KAVRION_ARCH_REPO_URL"
-            printf 'sig_level = "%s"\n' "$sig"
-            printf 'database_sig_level = "never"\n'
-        else
-            local repo mirror
-            local mirrors=(
-                "${X_KAVRION_ARCH_MIRROR:-https://geo.mirror.pkgbuild.com/\$repo/os/\$arch}"
-                "https://mirror.rackspace.com/archlinux/\$repo/os/\$arch"
-                "https://mirrors.kernel.org/archlinux/\$repo/os/\$arch"
-            )
-            for repo in core extra; do
-                printf '\n[[repo]]\n'
-                printf 'name = "%s"\n' "$repo"
-                printf 'server = [\n'
-                for mirror in "${mirrors[@]}"; do
-                    printf '    "%s",\n' "$mirror"
-                done
-                printf ']\n'
-                printf 'sig_level = "%s"\n' "$sig"
-                printf 'database_sig_level = "optional"\n'
-            done
-        fi
-    } > "$file"
-}
-
-prepare_keyring() {
-    local target="$1" copied=0 name live_dir
-    mkdir -p "$target"
-    chmod 700 "$target" 2>/dev/null || true
-    for live_dir in /etc/xpm/gnupg /etc/pacman.d/gnupg; do
-        [[ -d "$live_dir" ]] || continue
-        for name in pubring.gpg pubring.kbx trustdb.gpg trustedkeys.gpg gpg.conf common.conf; do
-            if [[ -f "$live_dir/$name" ]]; then
-                cp -f "$live_dir/$name" "$target/$name"
-                copied=1
-            fi
-        done
-        (( copied )) && break
-    done
-    if (( copied == 0 )) && command -v pacman-key >/dev/null 2>&1; then
-        pacman-key --gpgdir "$target" --init >/dev/null 2>&1 || true
-        pacman-key --gpgdir "$target" --populate archlinux >/dev/null 2>&1 || true
-        if compgen -G "$target/trustedkeys*" >/dev/null 2>&1 ||
-           compgen -G "$target/pubring*" >/dev/null 2>&1; then
+copy_keyring_public() {
+    local src="$1" dest="$2" copied=0 name
+    [[ -d "$src" ]] || return 1
+    mkdir -p "$dest"
+    chmod 700 "$dest" 2>/dev/null || true
+    for name in pubring.kbx pubring.gpg trustdb.gpg trustedkeys.gpg gpg.conf common.conf; do
+        if [[ -f "$src/$name" ]]; then
+            cp -f "$src/$name" "$dest/$name"
             copied=1
         fi
+    done
+    (( copied ))
+}
+
+keyring_has_public() {
+    compgen -G "$1/pubring*" >/dev/null 2>&1 || compgen -G "$1/trustedkeys*" >/dev/null 2>&1
+}
+
+import_public_certs() {
+    local src="$1" dest="$2" tmp
+    [[ -d "$src" ]] || return 1
+    tmp="$(mktemp)"
+    if gpg --batch --no-tty --homedir "$src" --export > "$tmp" 2>/dev/null &&
+       [[ -s "$tmp" ]] &&
+       gpg --batch --no-tty --homedir "$dest" --import "$tmp" >/dev/null 2>&1; then
+        rm -f "$tmp"
+        return 0
     fi
-    if (( copied == 0 )); then
-        if [[ "${X_KAVRION_INSECURE:-0}" == "1" ]]; then
-            SIG_LEVEL="never"
-            warn "no host keyring available; X_KAVRION_INSECURE=1 forces sig_level=never"
-        else
-            die "no keyring available for xpm; prepare /etc/xpm/gnupg or set X_KAVRION_INSECURE=1"
+    rm -f "$tmp"
+    return 1
+}
+
+repo_public_key() {
+    local candidate
+    if [[ -n "${KAVRION_REPO_PUBLIC_KEY:-}" ]]; then
+        printf '%s\n' "$KAVRION_REPO_PUBLIC_KEY"
+        return 0
+    fi
+    for candidate in "$KAVRION_REPO_DIR/kavrion.pub" "$KAVRION_REPO_DIR/kavrion.asc" \
+                     "$KAVRION_REPO_DIR/kavrion.gpg" "$KAVRION_REPO_DIR/trustedkeys.gpg" \
+                     "$KAVRION_REPO_DIR/signing.pub"; do
+        if [[ -s "$candidate" ]]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+prepare_keyrings() {
+    local mnt="$1"
+    local xpm_gpg="$mnt/etc/xpm/gnupg"
+    local pac_gpg="$mnt/etc/pacman.d/gnupg"
+    local key
+    install -d -m 700 "$xpm_gpg" "$pac_gpg"
+
+    # Arch keyring for official package verification (new xpm uses it as a
+    # secondary trust store and rotates it into /etc/xpm/gnupg on sync).
+    if ! copy_keyring_public /etc/pacman.d/gnupg "$pac_gpg"; then
+        if command -v pacman-key >/dev/null 2>&1; then
+            pacman-key --gpgdir "$pac_gpg" --init >/dev/null 2>&1 || true
+            pacman-key --gpgdir "$pac_gpg" --populate archlinux >/dev/null 2>&1 || true
         fi
     fi
+    keyring_has_public "$pac_gpg" || die "no Arch keyring available for target $pac_gpg"
+
+    # Native xpm keyring: inherit the live keyring when present, otherwise
+    # start from the Arch public keyring. Arch keys are merged so older xpm
+    # builds that only read gpg_dir can still verify official packages.
+    if ! copy_keyring_public /etc/xpm/gnupg "$xpm_gpg"; then
+        copy_keyring_public "$pac_gpg" "$xpm_gpg" || true
+    fi
+    import_public_certs /etc/pacman.d/gnupg "$xpm_gpg" || true
+    import_public_certs "$pac_gpg" "$xpm_gpg" || true
+
+    key="$(repo_public_key)" || die "signed Kavrion repository requires its public key at $KAVRION_REPO_DIR/kavrion.pub (or set KAVRION_REPO_PUBLIC_KEY)"
+    [[ -s "$key" ]] || die "Kavrion repository public key is missing or empty: $key"
+    gpg --batch --no-tty --homedir "$xpm_gpg" --import "$key" >/dev/null 2>&1 || \
+        die "failed to import Kavrion repository public key $key into $xpm_gpg"
+    keyring_has_public "$xpm_gpg" || die "xpm keyring at $xpm_gpg has no public keyring after import"
+    # Do not leave a live gpg-agent/keyboxd attached to the target mount.
+    gpgconf --homedir "$xpm_gpg" --kill all >/dev/null 2>&1 || true
+}
+
+refresh_target_keyring() {
+    local mnt="$1"
+    local keyring="$mnt/usr/share/pacman/keyrings/archlinux.gpg"
+    if [[ -f "$keyring" ]]; then
+        gpg --batch --no-tty --homedir "$mnt/etc/xpm/gnupg" --import "$keyring" >/dev/null 2>&1 || \
+            warn "could not import $keyring into the xpm keyring"
+    fi
+    if [[ -x "$mnt/usr/bin/pacman-key" && -x "$mnt/usr/bin/gpg" && -f "$keyring" ]]; then
+        if ! arch-chroot "$mnt" pacman-key --gpgdir /etc/pacman.d/gnupg --populate archlinux >/dev/null 2>&1; then
+            warn "pacman-key --populate archlinux failed in the target; keeping the copied Arch keyring"
+        fi
+    fi
+    gpgconf --homedir "$mnt/etc/xpm/gnupg" --kill all >/dev/null 2>&1 || true
 }
 
 xpm_install() {
@@ -410,15 +459,20 @@ install_packages() {
     XPM_CONF=/tmp/kavrion-xpm.conf
     XPM_CACHE="${X_XPM_CACHE:-$MNT/var/cache/xpm/pkg}"
     mkdir -p "$XPM_CACHE" "$MNT/var/lib/xpm" "$MNT/etc/xpm/gnupg" "$MNT/var/log"
-    prepare_keyring "$MNT/etc/xpm/gnupg"
-    write_xpm_conf "$XPM_CONF" "$MNT" "$XPM_CACHE" "$repo_url" "$SIG_LEVEL"
+    prepare_keyrings "$MNT"
+    kavrion_write_xpm_conf "$XPM_CONF" "$MNT" "$repo_url" "${KAVRION_ARCH_REPO_URL:-}"
 
     bind_pseudo
-    echo "== xpm sync (Arch core/extra + local Kavrion repo)" | tee -a "$LOG"
+    echo "== xpm sync (Arch repositories + signed Kavrion repo)" | tee -a "$LOG"
     XPM_KAVRION=0 "$XPM_BIN" --config "$XPM_CONF" --no-confirm --no-color \
         --scriptlets=skip --no-alpm-hooks sync
     xpm_install skip filesystem bash
     xpm_install skip archlinux-keyring
+    if [[ -f "$MNT/usr/share/pacman/keyrings/archlinux.gpg" ]]; then
+        gpg --batch --no-tty --homedir "$MNT/etc/xpm/gnupg" \
+            --import "$MNT/usr/share/pacman/keyrings/archlinux.gpg" >/dev/null 2>&1 || \
+            die "could not import the installed archlinux-keyring into /etc/xpm/gnupg"
+    fi
     xpm_install auto base
     xpm_install skip kavrion-kernel-policy
     mkdir -p "$MNT/etc/kavrion"
@@ -454,25 +508,55 @@ install_packages() {
     local f
     for f in "${lists[@]}"; do
         [[ -f "$f" ]] || die "missing package list $f"
-        while IFS= read -r line; do
-            line="${line%%#*}"
-            for token in $line; do
-                [[ -n "$token" ]] && pkgs+=("$token")
-            done
-        done < "$f"
+        mapfile -t -O "${#pkgs[@]}" pkgs < <(kavrion_read_package_list "$f")
+    done
+    # AUR packages live in sibling *.aur lists and are installed with xpm-aur
+    # (never by xpm), as normal user transactions through xpm.
+    for f in "${lists[@]}"; do
+        local aur_list="${f%.x86_64}.aur"
+        [[ -f "$aur_list" ]] || continue
+        mapfile -t -O "${#AUR_PACKAGES[@]}" AUR_PACKAGES < <(kavrion_read_package_list "$aur_list")
     done
     mapfile -t pkgs < <(printf '%s\n' "${pkgs[@]}" | awk 'NF && !seen[$0]++')
+    mapfile -t AUR_PACKAGES < <(printf '%s\n' "${AUR_PACKAGES[@]}" | awk 'NF && !seen[$0]++')
     if (( ${#pkgs[@]} > 0 )); then
         echo "== xpm install profile packages (${#pkgs[@]})" | tee -a "$LOG"
         xpm_install auto "${pkgs[@]}"
     fi
 
+    refresh_target_keyring "$MNT"
     rm -f "$MNT/var/lib/xpm/transaction.lock" 2>/dev/null || true
     arch-chroot "$MNT" ldconfig
     arch-chroot "$MNT" systemd-sysusers
     arch-chroot "$MNT" systemd-tmpfiles --create
     arch-chroot "$MNT" systemd-machine-id-setup
     arch-chroot "$MNT" systemd-hwdb update
+    # alpm_hooks is disabled in production; run the safe, idempotent cache
+    # finalizers the Arch hooks would normally execute for desktop packages.
+    if [[ "$DESKTOP" != "none" || "$PROFILE" == "full" ]]; then
+        if ! arch-chroot "$MNT" bash -c '
+            if command -v glib-compile-schemas >/dev/null 2>&1 && [ -d /usr/share/glib-2.0/schemas ]; then
+                glib-compile-schemas /usr/share/glib-2.0/schemas || exit 1
+            fi
+            if command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -d /usr/share/icons/hicolor ]; then
+                gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+            fi
+            if command -v update-desktop-database >/dev/null 2>&1 && [ -d /usr/share/applications ]; then
+                update-desktop-database -q /usr/share/applications || true
+            fi
+            if command -v update-mime-database >/dev/null 2>&1 && [ -d /usr/share/mime ]; then
+                update-mime-database /usr/share/mime || true
+            fi
+            if command -v gdk-pixbuf-query-loaders >/dev/null 2>&1; then
+                gdk-pixbuf-query-loaders --update-cache || true
+            fi
+            if command -v fc-cache >/dev/null 2>&1; then
+                fc-cache -f || true
+            fi
+        '; then
+            warn "desktop cache finalizers failed in the target"
+        fi
+    fi
     # Generate the hardware database during installation (with the live
     # kernel) and mask the first-boot rebuild: the Kavrion kernel does not
     # complete systemd-hwdb update within systemd's 90 s timeout yet, and
@@ -503,9 +587,32 @@ install_packages() {
     else
         warn "local Kavrion repository not copied (KAVRION_COPY_REPO=0)"
     fi
-    write_xpm_conf /tmp/kavrion-target-xpm.conf "/" "/var/cache/xpm/pkg" \
-        "$target_repo_url" "$SIG_LEVEL"
+    kavrion_write_xpm_conf /tmp/kavrion-target-xpm.conf "/" "$target_repo_url" ""
     install -Dm644 /tmp/kavrion-target-xpm.conf "$MNT/etc/xpm.conf"
+}
+
+brand_systemd_binary() {
+    local bin="$MNT/usr/lib/systemd/systemd"
+    local token branded escaped
+    [[ -f "$bin" ]] || die "target systemd binary is missing"
+    token="$(grep -aoE '[0-9]+(\.[0-9]+)+-[0-9]+-arch' "$bin" | head -1 || true)"
+    if [[ -z "$token" ]]; then
+        if grep -aq -- '-kavr' "$bin"; then
+            log "systemd version is already branded"
+        else
+            die "could not find a versioned -arch token in $bin to brand"
+        fi
+        sed -i 's/Detected architecture /Detected machine type /g' "$bin"
+        grep -aq 'Detected machine type' "$bin" || die "systemd machine text patch did not apply"
+        return 0
+    fi
+    branded="${token%-arch}-kavr"
+    escaped="$(printf '%s' "$token" | sed 's/[.[\*^$()+?{|]/\\&/g')"
+    sed -i "s/${escaped}/${branded}/g" "$bin"
+    sed -i 's/Detected architecture /Detected machine type /g' "$bin"
+    grep -aq "$branded" "$bin" || die "systemd version patch did not apply ($token -> $branded)"
+    grep -aq 'Detected machine type' "$bin" || die "systemd machine text patch did not apply"
+    log "systemd branded: $branded"
 }
 
 configure_system() {
@@ -535,6 +642,7 @@ EOF
         die "locale-gen failed or locale '$LOCALE' is unavailable"
     printf 'LANG=%s\n' "$LOCALE" > "$MNT/etc/locale.conf"
     printf 'KEYMAP=%s\n' "$KEYMAP" > "$MNT/etc/vconsole.conf"
+    kavrion_write_desktop_system "$MNT" "$DESKTOP" "$KEYMAP"
     printf '%s\n' "$HOST" > "$MNT/etc/hostname"
     rm -f "$MNT/etc/os-release"
     cat > "$MNT/etc/os-release" <<'EOF'
@@ -560,7 +668,7 @@ EOF
 
     local shell=/usr/bin/zsh
     arch-chroot "$MNT" test -x "$shell" || shell=/bin/bash
-    TARGET_SHELL="$shell"
+    export TARGET_SHELL="$shell"
     if arch-chroot "$MNT" id -u "$USER" >/dev/null 2>&1; then
         arch-chroot "$MNT" usermod -s "$shell" -aG wheel "$USER"
     else
@@ -591,11 +699,7 @@ EOF
 
     rm -f "$MNT/usr/lib/systemd/system-environment-generators/10-arch"
     arch-chroot "$MNT" systemctl mask archlinux-keyring-wkd-sync.timer >/dev/null
-    [[ -f "$MNT/usr/lib/systemd/systemd" ]] || die "target systemd binary is missing"
-    sed -i 's/262\.2-1-arch/262.2-1-kavr/g' "$MNT/usr/lib/systemd/systemd"
-    sed -i 's/Detected architecture /Detected machine type /g' "$MNT/usr/lib/systemd/systemd"
-    grep -aq '262.2-1-kavr' "$MNT/usr/lib/systemd/systemd" || die "systemd version patch did not apply"
-    grep -aq 'Detected machine type' "$MNT/usr/lib/systemd/systemd" || die "systemd machine text patch did not apply"
+    brand_systemd_binary
     mkdir -p "$MNT/etc/NetworkManager/conf.d"
     cat > "$MNT/etc/NetworkManager/conf.d/10-kavrion-dns.conf" <<'EOF'
 [main]
@@ -615,6 +719,9 @@ EOF
             die "NetworkManager package is not installed"
         arch-chroot "$MNT" systemctl unmask NetworkManager.service >/dev/null 2>&1 || true
         arch-chroot "$MNT" systemctl enable NetworkManager.service >/dev/null
+        # NetworkManager owns resolv.conf at runtime (dns=default,
+        # rc-manager=file); never leave a live-medium nameserver behind.
+        rm -f "$MNT/etc/resolv.conf"
     else
         arch-chroot "$MNT" systemctl mask NetworkManager.service \
             systemd-resolved.service systemd-networkd.service >/dev/null
@@ -626,6 +733,11 @@ EOF
     else
         log "pipewire user units not installed; skipping global enable"
     fi
+    if [[ "$DESKTOP" != "none" ]]; then
+        if arch-chroot "$MNT" test -f /usr/lib/systemd/system/bluetooth.service; then
+            arch-chroot "$MNT" systemctl enable bluetooth.service >/dev/null
+        fi
+    fi
     if [[ "$DESKTOP" == "hyprland" ]]; then
         # The SwayOSD libinput backend fails in a restart loop on Kavrion
         # (seat/D-Bus Connection refused); the shell draws its own OSD and
@@ -635,9 +747,6 @@ EOF
             arch-chroot "$MNT" systemctl disable swayosd-libinput-backend.service >/dev/null 2>&1 || true
             arch-chroot "$MNT" systemctl mask swayosd-libinput-backend.service >/dev/null
         fi
-        if arch-chroot "$MNT" test -f /usr/lib/systemd/system/bluetooth.service; then
-            arch-chroot "$MNT" systemctl enable bluetooth.service >/dev/null
-        fi
         arch-chroot "$MNT" test -s /usr/lib/systemd/user/xdg-desktop-portal.service || \
             die "xdg-desktop-portal user unit is not installed for the Hyprland desktop"
         arch-chroot "$MNT" test -s /usr/lib/systemd/user/xdg-desktop-portal-hyprland.service || \
@@ -645,20 +754,158 @@ EOF
         arch-chroot "$MNT" test -s /usr/share/xdg-desktop-portal/hyprland-portals.conf || \
             die "hyprland portals.conf is not installed for the Hyprland desktop"
     fi
-    if [[ "$DESKTOP" == "kde" ]]; then
-        if arch-chroot "$MNT" test -f /usr/lib/systemd/system/plasmalogin.service; then
-            arch-chroot "$MNT" systemctl disable plasmalogin.service >/dev/null || true
-        fi
-        arch-chroot "$MNT" test -f /usr/lib/systemd/system/sddm.service || \
-            die "sddm is not installed for the KDE desktop"
-        arch-chroot "$MNT" systemctl enable sddm.service >/dev/null
-    fi
+    case "$DESKTOP" in
+        hyprland|sway|niri|kde)
+            if arch-chroot "$MNT" test -f /usr/lib/systemd/system/plasmalogin.service; then
+                arch-chroot "$MNT" systemctl disable plasmalogin.service >/dev/null 2>&1 || true
+            fi
+            arch-chroot "$MNT" test -f /usr/lib/systemd/system/sddm.service || \
+                die "sddm is not installed for the $DESKTOP desktop"
+            arch-chroot "$MNT" systemctl enable sddm.service >/dev/null
+            ;;
+        gnome)
+            arch-chroot "$MNT" test -f /usr/lib/systemd/system/gdm.service || \
+                die "gdm is not installed for the GNOME desktop"
+            arch-chroot "$MNT" systemctl enable gdm.service >/dev/null
+            ;;
+    esac
     if [[ "$VIRT" == "yes" ]]; then
         arch-chroot "$MNT" test -f /usr/lib/systemd/system/libvirtd.socket || \
             die "libvirt is not installed for the virtualization profile"
         arch-chroot "$MNT" systemctl enable libvirtd.socket virtlogd.socket >/dev/null
     fi
     network_persist_to_target "$MNT"
+}
+
+xpm_aur_prepare_user_env() {
+    arch-chroot "$MNT" install -d -m 755 /run/xpm/no-alpm-hooks || return 1
+    # A lock left behind by an interrupted root transaction must not make the
+    # user-facing helper fail with EACCES; new xpm uses flock and repairs tight
+    # modes, but removing a stale lock before an install is still safe.
+    rm -f "$MNT/var/lib/xpm/transaction.lock" 2>/dev/null || true
+    local dropin="$MNT/etc/sudoers.d/x-aur-install"
+    mkdir -p "$MNT/etc/sudoers.d"
+    AUR_SUDOERS_DROPIN="$dropin"
+    cat > "$dropin" <<'EOF'
+%wheel ALL=(ALL) NOPASSWD: ALL
+Defaults env_keep += "XPM_ALPM_HOOKS_DIRS"
+EOF
+    chmod 0440 "$dropin"
+    if ! arch-chroot "$MNT" visudo -cf /etc/sudoers >/dev/null 2>&1 || \
+       ! arch-chroot "$MNT" visudo -cf /etc/sudoers.d/x-aur-install >/dev/null 2>&1; then
+        rm -f "$dropin"
+        AUR_SUDOERS_DROPIN=""
+        return 1
+    fi
+    return 0
+}
+
+xpm_aur_cleanup_user_env() {
+    if [[ -n "${AUR_SUDOERS_DROPIN:-}" ]]; then
+        rm -f "$AUR_SUDOERS_DROPIN"
+        AUR_SUDOERS_DROPIN=""
+    fi
+    rm -f "$MNT/var/lib/xpm/transaction.lock" 2>/dev/null || true
+}
+
+# Runs xpm-aur as the normal target user; every transaction goes through xpm.
+xpm_aur_install_as_user() {
+    arch-chroot "$MNT" runuser -u "$USER" -- env \
+        HOME="/home/$USER" USER="$USER" LOGNAME="$USER" \
+        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        XPM_ALPM_HOOKS_DIRS=/run/xpm/no-alpm-hooks \
+        /usr/bin/xpm-aur -S --aur --needed --noconfirm "$@" \
+        2>&1 | tee -a "$LOG"
+    return "${PIPESTATUS[0]}"
+}
+
+aur_is_offline() {
+    [[ "${KAVRION_OFFLINE:-0}" == "1" || "${KAVRION_ARCH_REPO_URL:-}" == file:* ]]
+}
+
+aur_local_prebuilt_available() {
+    local pkg="$1"
+    compgen -G "$KAVRION_REPO_DIR/$pkg-*.xp" >/dev/null 2>&1
+}
+
+install_desktop_aur_packages() {
+    local -a aur_pkgs=("${AUR_PACKAGES[@]}")
+    (( ${#aur_pkgs[@]} > 0 )) || { log "no AUR desktop packages requested"; return 0; }
+    local -a missing=()
+    local p
+    for p in "${aur_pkgs[@]}"; do
+        if ! arch-chroot "$MNT" /usr/bin/xpm query "$p" >/dev/null 2>&1; then
+            missing+=("$p")
+        fi
+    done
+    if (( ${#missing[@]} == 0 )); then
+        ok "desktop AUR packages already satisfied: ${aur_pkgs[*]}"
+        return 0
+    fi
+
+    local -a prebuilt=()
+    local prebuilt_all=1
+    for p in "${missing[@]}"; do
+        if aur_local_prebuilt_available "$p"; then
+            prebuilt+=("$p")
+        else
+            prebuilt_all=0
+        fi
+    done
+
+    local use_prebuilt=0
+    if aur_is_offline; then
+        use_prebuilt=1
+    else
+        arch-chroot "$MNT" test -x /usr/bin/xpm-aur || \
+            die "xpm-aur is not executable in the target; cannot install AUR desktop packages (${missing[*]})"
+        arch-chroot "$MNT" test -x /usr/bin/sudo || \
+            die "sudo is missing in the target; cannot install AUR desktop packages (${missing[*]})"
+        if arch-chroot "$MNT" test -x /usr/bin/curl; then
+            if ! arch-chroot "$MNT" /usr/bin/curl -fsS --max-time 12 -o /dev/null \
+                "https://aur.archlinux.org/rpc/v5/info?arg0=${missing[0]}" >/dev/null 2>&1; then
+                if (( prebuilt_all )); then
+                    warn "AUR is unreachable; using signed prebuilt .xp copies from the Kavrion repo"
+                    use_prebuilt=1
+                else
+                    die "AUR is unreachable; cannot install desktop AUR packages (${missing[*]})"
+                fi
+            fi
+        fi
+    fi
+
+    if (( use_prebuilt )); then
+        if (( ! prebuilt_all )); then
+            local -a unavailable=()
+            for p in "${missing[@]}"; do
+                aur_local_prebuilt_available "$p" || unavailable+=("$p")
+            done
+            die "desktop AUR packages not available offline in the signed Kavrion repo: ${unavailable[*]} (use an online install or add signed prebuilt .xp packages)"
+        fi
+        echo "== xpm install signed prebuilt AUR extras (${prebuilt[*]})" | tee -a "$LOG"
+        xpm_install skip "${prebuilt[@]}"
+    else
+        xpm_aur_prepare_user_env || die "could not prepare the temporary sudoers drop-in for xpm-aur"
+        local rc=0
+        set +e
+        xpm_aur_install_as_user "${missing[@]}"
+        rc=$?
+        set -e
+        xpm_aur_cleanup_user_env
+        if (( rc != 0 )); then
+            die "xpm-aur failed to install desktop AUR packages (${missing[*]}, rc=$rc)"
+        fi
+    fi
+
+    local -a still_missing=()
+    for p in "${missing[@]}"; do
+        if ! arch-chroot "$MNT" /usr/bin/xpm query "$p" >/dev/null 2>&1; then
+            still_missing+=("$p")
+        fi
+    done
+    (( ${#still_missing[@]} == 0 )) || \
+        die "desktop AUR packages missing from the xpm database after install: ${still_missing[*]}"
+    ok "desktop AUR packages installed: ${missing[*]}"
 }
 
 install_aur_tools() {
@@ -685,8 +932,7 @@ install_aur_tools() {
         log "AUR tools skipped (X_AUR_XFETCH/X_AUR_XTOP are empty)"
         return 0
     fi
-    if [[ "$mode" == "auto" ]] && \
-       { [[ "${KAVRION_OFFLINE:-0}" == "1" ]] || [[ "${KAVRION_ARCH_REPO_URL:-}" == file:* ]]; }; then
+    if [[ "$mode" == "auto" ]] && aur_is_offline; then
         log "AUR tools skipped (offline/custom Arch repository); xpm-aur remains installed"
         return 0
     fi
@@ -714,31 +960,8 @@ install_aur_tools() {
             warn "AUR probe failed; attempting AUR tools because X_AUR_TOOLS=$AUR_TOOLS"
         fi
     fi
-    if ! arch-chroot "$MNT" install -d -m 755 /run/xpm/no-alpm-hooks; then
-        warn "could not prepare /run/xpm/no-alpm-hooks; skipping AUR tools (${aur_pkgs[*]})"
-        if (( strict )); then
-            die "could not prepare /run/xpm/no-alpm-hooks for xpm-aur"
-        fi
-        return 0
-    fi
-
-    # Temporary passwordless sudo for the normal user (xpm-aur runs as user
-    # and calls sudo xpm). Remove it immediately after the transaction and on
-    # any early exit; XPM_ALPM_HOOKS_DIRS points xpm at an empty hook dir so
-    # pacman-style hooks do not run on the Kavrion kernel.
-    local dropin="$MNT/etc/sudoers.d/x-aur-install"
-    mkdir -p "$MNT/etc/sudoers.d"
-    AUR_SUDOERS_DROPIN="$dropin"
-    cat > "$dropin" <<'EOF'
-%wheel ALL=(ALL) NOPASSWD: ALL
-Defaults env_keep += "XPM_ALPM_HOOKS_DIRS"
-EOF
-    chmod 0440 "$dropin"
-    if ! arch-chroot "$MNT" visudo -cf /etc/sudoers >/dev/null 2>&1 || \
-       ! arch-chroot "$MNT" visudo -cf /etc/sudoers.d/x-aur-install >/dev/null 2>&1; then
-        rm -f "$dropin"
-        AUR_SUDOERS_DROPIN=""
-        warn "temporary sudoers drop-in failed validation; skipping AUR tools (${aur_pkgs[*]})"
+    if ! xpm_aur_prepare_user_env; then
+        warn "could not prepare the temporary sudoers drop-in; skipping AUR tools (${aur_pkgs[*]})"
         if (( strict )); then
             die "temporary sudoers drop-in failed validation"
         fi
@@ -748,16 +971,10 @@ EOF
     local aur_rc=0 p
     local -a missing_aur=()
     set +e
-    arch-chroot "$MNT" runuser -u "$USER" -- env \
-        HOME="/home/$USER" USER="$USER" LOGNAME="$USER" \
-        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        XPM_ALPM_HOOKS_DIRS=/run/xpm/no-alpm-hooks \
-        /usr/bin/xpm-aur -S --aur --needed --noconfirm "${aur_pkgs[@]}" \
-        2>&1 | tee -a "$LOG"
-    aur_rc=${PIPESTATUS[0]}
+    xpm_aur_install_as_user "${aur_pkgs[@]}"
+    aur_rc=$?
     set -e
-    rm -f "$dropin"
-    AUR_SUDOERS_DROPIN=""
+    xpm_aur_cleanup_user_env
 
     if (( aur_rc != 0 )); then
         if (( strict )); then
@@ -786,9 +1003,13 @@ provision_system() {
     arch-chroot "$MNT" test -x /usr/bin/x || die "kavrion-scripts is missing (/usr/bin/x)"
     arch-chroot "$MNT" env X_PKG_BACKEND=xpm X_HW_AUTO=0 \
         X_ENABLE_NETWORKMANAGER="$ENABLE_NM" \
+        KAVRION_DESKTOP="$DESKTOP" KAVRION_KEYMAP="$KEYMAP" \
+        KAVRION_LOCALE="$LOCALE" KAVRION_LANG="$LANG_CODE" \
         /usr/bin/x setup || die "system provisioning failed"
     local -a user_env=(HOME="/home/$USER" "USER=$USER" "LOGNAME=$USER"
-        X_PKG_BACKEND=xpm X_HW_AUTO=0)
+        X_PKG_BACKEND=xpm X_HW_AUTO=0
+        KAVRION_DESKTOP="$DESKTOP" KAVRION_KEYMAP="$KEYMAP"
+        KAVRION_LOCALE="$LOCALE" KAVRION_LANG="$LANG_CODE")
     local hypr_dropin=""
     if [[ "$DESKTOP" == "hyprland" ]]; then
         hypr_dropin="$MNT/etc/sudoers.d/x-hypr-install"
@@ -882,6 +1103,8 @@ log "== disk ready: ESP=$EFI root=$ROOTP"
 install_packages
 log "== configuring the system"
 configure_system
+log "== desktop AUR packages via xpm-aur"
+install_desktop_aur_packages
 log "== AUR tools via xpm-aur"
 install_aur_tools
 log "== provisioning Kavrion scripts"

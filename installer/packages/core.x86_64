@@ -28,3 +28,11 @@ binutils
 efibootmgr
 dosfstools
 e2fsprogs
+fuse2
+fuse3
+fuse-common
+fontconfig
+libdrm
+mesa
+xdg-user-dirs
+xdg-utils

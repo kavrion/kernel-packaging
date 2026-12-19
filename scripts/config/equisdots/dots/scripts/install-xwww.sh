@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Install xwww (fork of awww with extra transitions): checksum-verified
-# prebuilt release for this arch, with a source-build fallback.
-# Requires: curl, tar and sudo; rust/cargo only for the fallback build.
+# prebuilt release for this arch, with a source-build fallback pinned to the
+# same release tag.
+# Requires: curl, tar, sha256sum and sudo; rust/cargo only for the fallback build.
 # Installs only the two binaries davinci uses (client `xwww` and daemon
 # `xwww-daemon`) in /usr/local/bin.
-# Env: XWWW_VERSION overrides the release tag (default v0.13.2).
+# Env: XWWW_VERSION overrides the pinned release tag (default v0.13.2).
 set -euo pipefail
 
 VERSION="${XWWW_VERSION:-v0.13.2}"
@@ -20,17 +21,18 @@ install_release() {
     tmp="$(mktemp -d)"
     printf ':: downloading %s\n' "$base"
     curl -fsSL "$url" -o "$tmp/pkg.tar.gz"
-    if curl -fsSL "$url.sha256" -o "$tmp/pkg.sha256" 2>/dev/null; then
-        local exp act
-        exp="$(cut -d' ' -f1 "$tmp/pkg.sha256" | head -1)"
-        act="$(sha256sum "$tmp/pkg.tar.gz" | cut -d' ' -f1)"
-        if [ -z "$exp" ] || [ "$exp" != "$act" ]; then
-            printf 'xwww: checksum mismatch; aborting\n' >&2
-            rm -rf "$tmp"
-            return 1
-        fi
-    else
-        printf 'xwww: checksum file unavailable; continuing without verification\n' >&2
+    if ! curl -fsSL "$url.sha256" -o "$tmp/pkg.sha256" 2>/dev/null; then
+        printf 'xwww: checksum file unavailable; refusing unverified download\n' >&2
+        rm -rf "$tmp"
+        return 1
+    fi
+    local exp act
+    exp="$(cut -d' ' -f1 "$tmp/pkg.sha256" | head -1)"
+    act="$(sha256sum "$tmp/pkg.tar.gz" | cut -d' ' -f1)"
+    if [ -z "$exp" ] || [ "$exp" != "$act" ]; then
+        printf 'xwww: checksum mismatch; aborting\n' >&2
+        rm -rf "$tmp"
+        return 1
     fi
     tar -xzf "$tmp/pkg.tar.gz" -C "$tmp"
     local d="$tmp/$base"
@@ -45,12 +47,12 @@ install_release() {
 
 install_source() {
     local src="${XDG_CACHE_HOME:-$HOME/.cache}/xwww-build"
-    if [ -d "$src/.git" ]; then
-        git -C "$src" pull --ff-only --quiet
-    else
-        rm -rf "$src"
-        git clone --depth 1 https://github.com/x-ports/xwww "$src" --quiet
-    fi
+    rm -rf "$src"
+    git clone --depth 1 --branch "$VERSION" \
+        https://github.com/x-ports/xwww "$src" --quiet || {
+        printf 'xwww: pinned tag %s not available in source repository\n' "$VERSION" >&2
+        return 1
+    }
     if ! command -v cargo >/dev/null 2>&1; then
         printf 'xwww: cargo missing (install rust) and no prebuilt release available\n' >&2
         return 1

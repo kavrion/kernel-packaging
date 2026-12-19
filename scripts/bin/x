@@ -12,9 +12,9 @@ export X_BIN
 export X_CLI=1
 
 meta() {
-    local f="$1" k="$2" line
-    line="$(head -n 60 "$f" 2>/dev/null | grep -m1 "^# x:$k=" || true)"
-    printf '%s' "${line#"# x:$k="}"
+    local f="$1" k="$2"
+    local key="# x:$k="
+    awk -v key="$key" 'index($0, key) == 1 { print substr($0, length(key) + 1); exit }' "$f" 2>/dev/null || true
 }
 
 list_cmds() {

@@ -28,7 +28,13 @@ Kavrion kernel policy (data only).
 
 xpm reads /usr/share/kavrion/kernel-policy/policy.toml, applies
 /etc/kavrion/kernel-policy.d/*.toml overrides and selects the profile
-from /etc/kavrion/profile (kavrion or arch-compat).
+from /etc/kavrion/profile (kavrion or arch-compat). Both profiles use
+the official Arch userland repositories; Arch kernels stay blocked.
+
+ALPM hook commands for pacman/depmod/mkinitcpio/systemd-hook/dkms/dracut
+are denied; scriptlets for kernels, mkinitcpio, dkms and nvidia packages
+are skipped. kernel-sync runs on install/upgrade only; xpm reports action
+failures as warnings (run x kernel sync / x update for strict handling).
 EOF
 chmod 0644 "$pkgdir/usr/lib/kavrion/kernel-policy/README" \
   "$pkgdir/usr/lib/kavrion/kernel-policy/schema.txt"

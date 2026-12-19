@@ -13,6 +13,8 @@ log "user: $TARGET_USER ($TARGET_HOME)"
 
 if [[ "$(id -u)" -eq 0 ]]; then
     env X_SKEL_DIR="${X_SKEL_DIR:-/etc/skel}" X_CONFIG_SEED="$X_ROOT/config" \
+        KAVRION_DESKTOP="${KAVRION_DESKTOP:-}" KAVRION_KEYMAP="${KAVRION_KEYMAP:-}" \
+        KAVRION_LOCALE="${KAVRION_LOCALE:-}" KAVRION_LANG="${KAVRION_LANG:-}" \
         runuser -u "$TARGET_USER" -- bash "$X_ROOT/install/user-seed.sh"
 else
     X_SKEL_DIR="${X_SKEL_DIR:-/etc/skel}" X_CONFIG_SEED="$X_ROOT/config" \

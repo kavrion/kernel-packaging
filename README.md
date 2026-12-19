@@ -6,27 +6,39 @@ Empaquetado Arch/Kavrion del kernel: recetas `kavrion-kernel` y
 tiene `Cargo.toml` y no se compila con `cargo`.
 
 Estado: ambos paquetes se empaquetan con `makepkg` y con `xpkg`
-(`tools/build-packages.sh`), que además genera el repositorio local
+(`tools/build-packages.sh`), que además genera el repositorio local firmable
 `kavrion.db` con `kavrion-kernel`, la política, los scripts y
-`xpm`/`xpkg`/`xpm-aur`. El instalador usa xpm y crea raíz ext4 +
-`systemd-boot` + KBI (UEFI only); instala y valida `xpm-aur`, e intenta
-instalar `xfetch-core-bin`/`xtop-bin` vía `xpm-aur` como usuario normal si la
-red/AUR está disponible (no fatal por defecto; `X_AUR_TOOLS=0` lo omite).
-NetworkManager queda habilitado por defecto (opt-out por JSON o
-`KAVRION_ENABLE_NETWORKMANAGER=0`) y `installer/validate.sh` valida el target
-antes de `KAVRION_INSTALL_DONE`. El initramfs oficial y la entrada
-`systemd-boot` con `root=UUID=...` están validados en QEMU/OVMF hasta el login
-prompt; la E2E offline del perfil `core` y la autoinstalación con `cidata`
-pasaron el 2026-12-17 (~28 s de arranque, identidad `Linux kavrion
-0.1.0-kavrion ...`). La ISO real desde el medio (perfil `iso/`) y la
-instalación desde ella quedan pendientes de un host con `mkarchiso` y root.
+`xpm`/`xpkg`/`xpm-aur`. El instalador usa xpm con mirrors oficiales de Arch y
+el repositorio Kavrion firmado con verificación obligatoria (`sig_level =
+"required"`), sin mirrors de pruebas ni niveles de firma deshabilitados; prepara los
+keyrings de xpm y Arch, escribe `/etc/xpm.conf` con `alpm_hooks = false` y
+allowlist de scriptlets, y crea raíz ext4 + `systemd-boot` + KBI (UEFI only).
+Los perfiles de escritorio (`hyprland`, `kde`, `sway`, `niri`, `gnome`)
+separan paquetes oficiales (`*.x86_64`) de AUR (`*.aur`); los AUR se instalan
+con `xpm-aur` como usuario normal (con fallback offline a `.xp` firmados
+preinstalados en el repo Kavrion). Incluye configuración Wayland de SDDM,
+entradas de sesión, teclado XKB desde `KEYMAP`/locale y despliegue de
+Quickshell/plugins/`davinci`. NetworkManager queda habilitado por defecto
+(opt-out por JSON o `KAVRION_ENABLE_NETWORKMANAGER=0`) y
+`installer/validate.sh` valida el target antes de `KAVRION_INSTALL_DONE`.
+`x kernel sync` verifica el KBI antes de cambiar el default, conserva
+`current`, entrada de fallback y backups, admite staging offline y
+`x kernel rollback`; `x update` comprueba ESP/stage antes de actualizar
+paquetes. El generador oficial de ISO es `mkxiso` (workspace); el perfil
+`iso/` basado en `mkarchiso` queda marcado como legado. La ISO real desde el
+medio y la E2E completa con repo firmado quedan pendientes de claves de
+propietario y de un host con `mkarchiso`/root.
 
 ## Uso rápido
 
 ```bash
 # En la raíz del workspace:
 source scripts/env.sh
-bash repos/kernel-packaging/tools/build-packages.sh
+# Repositorio firmado (clave OpenPGP de producción fuera del repo):
+KAVRION_REPO_SIGN_KEY=/ruta/clave-secreta.asc \
+  bash repos/kernel-packaging/tools/build-packages.sh
+# Sin KAVRION_REPO_SIGN_KEY el script avisa y genera un repo sin firmar, que
+# el instalador rechaza por defecto (KAVRION_REQUIRE_SIGNED_REPO=1 lo hace fatal).
 # xpm-aur se empaqueta desde XPM_AUR_BIN, repos/xpm-aur o
 # cache/xpm/xpm-aur/bin/xpm-aur (por defecto 0.1.4-7).
 

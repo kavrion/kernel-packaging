@@ -60,6 +60,26 @@ x_pkg_run() {
     fi
 }
 
+# Safe, idempotent cache refresh for installs with alpm_hooks disabled.
+x_pkg_refresh_caches() {
+    [[ "${X_DRY_RUN:-0}" == "1" ]] && return 0
+    if x_pkg_have_cmd glib-compile-schemas && [[ -d /usr/share/glib-2.0/schemas ]]; then
+        glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 ||             x_pkg_warn "glib-compile-schemas failed"
+    fi
+    if x_pkg_have_cmd gtk-update-icon-cache && [[ -d /usr/share/icons/hicolor ]]; then
+        gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+    fi
+    if x_pkg_have_cmd update-desktop-database && [[ -d /usr/share/applications ]]; then
+        update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+    fi
+    if x_pkg_have_cmd update-mime-database && [[ -d /usr/share/mime ]]; then
+        update-mime-database /usr/share/mime >/dev/null 2>&1 || true
+    fi
+    if x_pkg_have_cmd fc-cache; then
+        fc-cache -f >/dev/null 2>&1 || true
+    fi
+}
+
 x_pkg_install() {
     (( $# > 0 )) || x_pkg_die "x_pkg_install: package name required"
     local backend
@@ -73,7 +93,8 @@ x_pkg_install() {
         pacman) x_pkg_run pacman -S --needed --noconfirm "$@" ;;
         *)      x_pkg_die "no package manager (xpm/pacman) found" ;;
     esac
-    X_PKG_LAST_BACKEND="$backend"
+    x_pkg_refresh_caches
+    export X_PKG_LAST_BACKEND="$backend"
 }
 
 x_pkg_remove() {
@@ -106,7 +127,8 @@ x_pkg_remove() {
         pacman) x_pkg_run pacman "$pflag" --noconfirm "${pkgs[@]}" ;;
         *)      x_pkg_die "no package manager (xpm/pacman) found" ;;
     esac
-    X_PKG_LAST_BACKEND="$backend"
+    x_pkg_refresh_caches
+    export X_PKG_LAST_BACKEND="$backend"
 }
 
 x_pkg_upgrade() {
@@ -117,7 +139,8 @@ x_pkg_upgrade() {
         pacman) x_pkg_run pacman -Syu --noconfirm ;;
         *)      x_pkg_die "no package manager (xpm/pacman) found" ;;
     esac
-    X_PKG_LAST_BACKEND="$backend"
+    x_pkg_refresh_caches
+    export X_PKG_LAST_BACKEND="$backend"
 }
 
 x_pkg_query() {
@@ -163,5 +186,5 @@ x_pkg_sync() {
         pacman) x_pkg_run pacman -Sy ;;
         *)      x_pkg_die "no package manager (xpm/pacman) found" ;;
     esac
-    X_PKG_LAST_BACKEND="$backend"
+    export X_PKG_LAST_BACKEND="$backend"
 }

@@ -1,4 +1,4 @@
-# Additional packages for the full profile.
+# Additional packages for the full profile (desktop-independent).
 base-devel
 alsa-utils
 pipewire
@@ -6,22 +6,34 @@ pipewire-pulse
 pipewire-alsa
 wireplumber
 polkit
+rtkit
+upower
+power-profiles-daemon
 kitty
-sddm
 noto-fonts
 noto-fonts-emoji
+noto-fonts-cjk
 ttf-dejavu
+adw-gtk-theme
+papirus-icon-theme
 terminus-font
 nano
 vim
 openssh
+firefox
 network-manager-applet
 bluez
 bluez-utils
 xdg-utils
 xdg-user-dirs
+gsettings-desktop-schemas
+at-spi2-core
 xorg-xwayland
 libdrm
 mesa
 vulkan-intel
 vulkan-radeon
+fuse2
+fuse3
+fuse-common
+fontconfig

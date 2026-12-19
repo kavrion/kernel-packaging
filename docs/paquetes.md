@@ -35,7 +35,9 @@ Contenido:
 (no el initramfs de fixtures de `kernel-tests`). Al construir con `xpkg
 kavrion kernel`, el `.xp` contiene el mismo layout salvo el enlace `current`,
 `kavrion-kernel-sync` y las licencias; `install.sh` crea `current` y `x kernel
-sync` acepta un único directorio `<version>-kavrion` sin él.
+sync` lo repara si falta, acepta un único directorio `<version>-kavrion` y
+verifica el KBI antes de cambiar el default. El `.INSTALL` de makepkg/pacman
+instala `kavrion-kernel-sync` ejecutable (0755) y propaga fallos de sync.
 
 ### kavrion-kernel-policy
 
@@ -68,24 +70,33 @@ ISO/instalador). Instala:
 
 Depende de `bash`, `coreutils`, `binutils` y `util-linux`; `xpm` es dependencia
 opcional pero el instalador la incluye en el repositorio local. Contiene la
-CLI de aprovisionamiento y los scripts de `xinstall` (incluida la validación
-post-instalación `validate.sh`) descritos en
-[instalador-y-iso.md](instalador-y-iso.md).
+CLI de aprovisionamiento (`x setup`, `x kernel sync|list|rollback`, `x info`,
+`x update`), las fases root/user y los scripts de `xinstall` (incluida la
+validación post-instalación `validate.sh`) descritos en
+[instalador-y-iso.md](instalador-y-iso.md). El payload equisdots/Quickshell
+incluye el despliegue de plugins (`ui/plugins/<id>` y `hypr/plugins/<id>`),
+wrappers `davinci`/`davincix` y configuración de teclado/locale por usuario.
 
 ### xpm, xpkg y xpm-aur (repositorio local)
 
 `tools/build-packages.sh` empaqueta los binarios `xpm` y `xpkg` construidos
 desde los checkouts de integración, y `xpm-aur` (`0.1.4-7`) desde
 `XPM_AUR_BIN`, `repos/xpm-aur/target/release/xpm-aur` o
-`cache/xpm/xpm-aur/bin/xpm-aur`. El repositorio local se publica con los 6
-`.xp` base y `kavrion.db`/`kavrion.files` (nombres exactos que espera
-`xpm sync`). Si hay paquetes Arch prebuilt de los extras AUR del escritorio
-Hyprland (`quickshell-git`, `swayosd-git`, `bibata-cursor-theme`, `mpvpaper`,
-`networkmanager-dmenu-git`), `build-packages.sh` los convierte a `.xp` y los
-añade al repositorio (11 `.xp` en total); así la instalación offline/online de
-`desktop-hyprland.x86_64` no depende de AUR. `KAVRION_AUR_PREBUILT_DIR`
-cambia la caché de entrada y `KAVRION_REQUIRE_AUR_EXTRAS=1` hace fatal la falta
-de alguno.
+`cache/xpm/xpm-aur/bin/xpm-aur`. Respeta `CARGO_TARGET_DIR`. El repositorio
+local se publica con los 6 `.xp` base y `kavrion.db`/`kavrion.files` (nombres
+exactos que espera `xpm sync`). Con `KAVRION_REPO_SIGN_KEY` (clave secreta
+OpenPGP fuera del repo) firma con `xpkg` (`sign=true`, `sign_key`) y
+`repo-add --sign`, copia `*.xp.sig`, genera/exporta `kavrion.pub` y verifica
+que existan `kavrion.db.sig`, `kavrion.files.sig` y todas las firmas de
+paquete; `KAVRION_REQUIRE_SIGNED_REPO=1` hace fatal la ausencia de clave. Sin
+clave avisa y el repo sin firmar es rechazado por el instalador. Si hay
+paquetes Arch prebuilt de los extras AUR del escritorio Hyprland
+(`quickshell-git`, `swayosd-git`, `bibata-cursor-theme`, `mpvpaper`,
+`networkmanager-dmenu-git`), `build-packages.sh` los convierte a `.xp`
+firmados y los añade al repositorio (11 `.xp` en total); se usan como fallback
+offline, mientras que las instalaciones online instalan los `desktop-*.aur`
+con `xpm-aur`. `KAVRION_AUR_PREBUILT_DIR` cambia la caché de entrada y
+`KAVRION_REQUIRE_AUR_EXTRAS=1` hace fatal la falta de alguno.
 
 `xpm-aur` declara dependencias `xpm>=0.1.0-30`, `git`, `xz`, `gcc-libs` y
 `arch-install-scripts` (`arch-chroot` para builds en chroot); `base-devel` y

@@ -19,7 +19,7 @@ conflicts=()
 replaces=()
 options=(!strip !debug)
 source=('policy.toml')
-sha256sums=('6aa24b35d2ac297ece42b22ae5bc38aea0fe92fec86edf0dc2aa1649c6cf6331')
+sha256sums=('de955909d90a9dd2f0ef6a6b75368a7e8ab2a7f3c653e1428ba65a8b0ba10357')
 
 package() {
   install -Dm644 "$srcdir/policy.toml" \
@@ -32,9 +32,15 @@ package() {
     '' \
     'xpm reads /usr/share/kavrion/kernel-policy/policy.toml, applies' \
     '/etc/kavrion/kernel-policy.d/*.toml overrides and selects the profile' \
-    'from /etc/kavrion/profile (kavrion or arch-compat).' \
+    'from /etc/kavrion/profile (kavrion or arch-compat). Both profiles use' \
+    'the official Arch userland repositories; Arch kernels stay blocked.' \
     '' \
-    'The package does not execute code. See docs/25 in the internal docs.' \
+    'ALPM hook commands for pacman/depmod/mkinitcpio/systemd-hook/dkms/dracut' \
+    'are denied; scriptlets for kernels, mkinitcpio, dkms and nvidia packages' \
+    'are skipped. kernel-sync runs on install/upgrade only; xpm reports action' \
+    'failures as warnings (run x kernel sync / x update for strict handling).' \
+    '' \
+    'The package does not execute code. See the kernel-packaging documentation.' \
     > "$pkgdir/usr/lib/kavrion/kernel-policy/README"
   chmod 644 "$pkgdir/usr/lib/kavrion/kernel-policy/README" \
     "$pkgdir/usr/lib/kavrion/kernel-policy/schema.txt"

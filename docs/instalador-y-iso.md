@@ -44,7 +44,7 @@ kernel-packaging/
 ├── scripts/                # CLI x y fases de aprovisionamiento (XBUILD)
 ├── installer/              # xinstall, configurador, autoinstalación, validate.sh y listas
 ├── tools/build-packages.sh # xpkg + repositorio local kavrion.db
-└── iso/                    # perfil mkarchiso y build-iso.sh
+└── iso/                    # perfil mkarchiso LEGADO y build-iso.sh (oficial: mkxiso)
 ```
 
 ## 3. Initramfs oficial
@@ -117,13 +117,21 @@ x86_64 GNU/Linux`; `hostnamectl` muestra `Operating System: Kavrion` y
    `~/.cache/xpm-aur/packages` o `/var/cache/pacman/pkg`). La receta temporal
    conserva dependencias, `provides` y `conflicts` del `.PKGINFO` y extrae el
    contenido con `bsdtar`. Sin paquetes prebuilt avisa y continúa con los 6
-   paquetes base; `KAVRION_REQUIRE_AUR_EXTRAS=1` falla si falta alguno. El
-   perfil `desktop-hyprland.x86_64` los incluye, así que la instalación offline
-   y online los resuelve desde el repositorio local sin depender de AUR.
+   paquetes base; `KAVRION_REQUIRE_AUR_EXTRAS=1` falla si falta alguno. La
+   lista oficial `desktop-hyprland.x86_64` no incluye estos nombres: viven en
+   `desktop-hyprland.aur` y se instalan con `xpm-aur` en instalaciones online;
+   los `.xp` prebuilt firmados del repo local son el fallback offline.
    `xpkg` emite extensiones GNU long-name para rutas largas de Quickshell.
 7. Crea el repositorio local en `OUT_DIR/repo/`:
-   - copia los `.xp` al directorio;
-   - ejecuta `xpkg repo-add "$repo/kavrion.db" <pkg>` por paquete.
+   - copia los `.xp` (y `.xp.sig` si hay firma) al directorio;
+   - ejecuta `xpkg repo-add [--sign] "$repo/kavrion.db" <pkg>` por paquete.
+   - Firma: con `KAVRION_REPO_SIGN_KEY` (clave secreta OpenPGP fuera del
+     repo) `xpkg.conf` usa `sign = true` + `sign_key`; `repo-add --sign` firma
+     `kavrion.db`, `kavrion.files` e `history.json`, y se publica
+     `kavrion.pub` (desde `KAVRION_REPO_PUBLIC_KEY` o exportada con `gpg`).
+     `KAVRION_REQUIRE_SIGNED_REPO=1` hace fatal la falta de firma. Sin clave el
+     script avisa y genera un repo sin firmar que el instalador rechaza por
+     defecto. Las claves de release son decisión del propietario.
 
 Nota de contrato: `xpm sync` busca exactamente `<repo>.db` y `<repo>.files`.
 Por eso el `repo-add` debe usar `kavrion.db` (no `kavrion.db.tar.zst`) y los
@@ -144,10 +152,11 @@ El paquete `kavrion-scripts` instala `/usr/share/kavrion/scripts` y el enlace
 |---|---|
 | `x setup` | Fases root `config` -> `hardware` -> `login` -> `post-install`. |
 | `x setup --user` | Siembra el home desde `/etc/skel` y sincroniza `config/` con backups. |
-| `x kernel sync [--cmdline TEXT] [--dry-run]` | Construye el KBI con `objcopy`, publica la entrada `systemd-boot` y el initramfs de fallback. |
-| `x kernel list` | Muestra versión instalada y estado del KBI. |
-| `x info` | Resumen de sistema, kernel/KBI y versión de xpm. |
-| `x update` | `xpm upgrade` y, si hay kernel Kavrion, `x kernel sync`. |
+| `x kernel sync [--cmdline TEXT] [--dry-run] [--stage]` | Construye el KBI con `objcopy`, lo verifica (PE/EFI/subsistema/initramfs embebido) antes de cambiar el default, publica entrada `systemd-boot`, initramfs de fallback, `kavrion-previous.conf` y backups; `--stage` escribe en `/var/lib/kavrion/boot-stage` con marca `PENDING`. |
+| `x kernel list` | Muestra versiones instaladas, `current`, KBI válido/inválido, entrada de arranque/fallback y staging pendiente. |
+| `x kernel rollback [--to VERSION] [--list]` | Verifica el KBI destino y cambia `current` y la entrada por defecto a una versión anterior; conserva la versión revertida como fallback y backup. |
+| `x info` | Resumen de sistema, perfil, kernel/KBI (`kbi-state`), entrada de arranque y versión de xpm. |
+| `x update` | Comprueba antes de tocar paquetes que la ESP o el stage offline son escribibles y hay `objcopy`/`objdump`; ejecuta `xpm upgrade`; refresca `current` y sincroniza el KBI (o lo deja en stage si la ESP no está montada). |
 
 Las fases root son idempotentes y no instalan módulos Linux ni DKMS. Los
 helpers de paquetes usan xpm por defecto y conservan un fallback explícito a
@@ -192,7 +201,24 @@ Payload equisdots desplegado por `x setup --user` / `hyprland-install.sh`:
   `HYPRLAND_SOFTWARE=0|1`), manteniendo el aspecto completo en hardware;
 - `swayosd-libinput-backend.service` de sistema se enmascara: falla en bucle
   por seat/D-Bus en Kavrion y el shell ya dibuja su propio OSD;
-  `swayosd-server` no se autostartea.
+  `swayosd-server` no se autostartea y `volume_listener.sh` ya no invoca
+  `swayosd-client`.
+- La pila de wallpaper escribe `~/.local/bin/davinci` (y alias
+  `davincix`) apuntando a `~/.local/share/equisdots/davinci/davinci.sh`; el
+  snapshot `davincix` se migra a `davinci`. `xwww`/`xwww-daemon` se instalan
+  con versión fijada (`XWWW_VERSION=v0.13.2`) y checksum obligatorio, o desde
+  `X_HYPR_XWWW_BIN_DIR`; `ensure_default_wallpaper` siembra
+  `current_wallpaper.png`. Los plugins vendorizados (p. ej. `timex`) se
+  despliegan en `quickshell/ui/plugins/<id>` y `~/.config/hypr/plugins/<id>`,
+  y el registro `plugins-registry.json` se siembra desde sus manifiestos.
+- `hyprland-install.sh` usa refs fijadas por defecto (`X_HYPR_REF=v1.0.0`,
+  `X_APP_REF=v1.0.0`), URL de fuente fijada y timeout, y `X_HYPR_FONT_SHA256`
+  opcional; el modo offline (snapshot vendorizado) sigue siendo el predeterminado.
+- El teclado ya no está fijo a `es`: `settings.lua` lee
+  `XKB_DEFAULT_LAYOUT/VARIANT` y `hyprland.lua` carga
+  `~/.config/hypr/config/user-keyboard.lua`, generado por
+  `x setup --user` desde `KEYMAP`/locale; Sway/Niri reciben su configuración
+  mínima y `environment.d/10-kavrion-locale.conf` exporta `LANG`/XKB.
 
 ## 6. Instalador (`installer/`)
 
@@ -235,8 +261,20 @@ sobre la raíz en marcha. En el sistema instalado se usa `xpm` (por ejemplo
    - `xpm`, `xpkg` y `xpm-aur` si están en el repo local;
    - `kavrion-kernel` y `kavrion-scripts`;
    - listas `core.x86_64` + `full.x86_64` (solo perfil `full`) +
-     `desktop-<escritorio>.x86_64` + `virtualization.x86_64` según elección.
+     `desktop-<escritorio>.x86_64` (incluye `gnome`) + `virtualization.x86_64`
+     según elección; los `desktop-*.aur` se reservan para `xpm-aur`.
    Que falten las listas, `xpm`, `xpkg`, `xpm-aur` o el repo local es fatal.
+   Los paquetes se instalan con la configuración temporal de xpm:
+   mirrors oficiales de Arch (o `KAVRION_ARCH_REPO_URL` en offline/tests) y
+   repo `kavrion` con `sig_level="required"` y `database_sig_level="required"`;
+   Arch usa `sig_level="required"` y `database_sig_level="optional"`.
+   `alpm_hooks=false` y `scriptlet_allowlist` limitan la ejecución de hooks y
+   scriptlets; la política además deniega comandos de `pacman`/`depmod`/
+   `mkinitcpio`/`systemd-hook`/`dkms`/`dracut`. Como los hooks están
+   desactivados, el instalador ejecuta finalizers seguros e idempotentes
+   (`glib-compile-schemas`, `gtk-update-icon-cache`, `update-desktop-database`,
+   `update-mime-database`, `gdk-pixbuf-query-loaders`, `fc-cache`) y la
+   validación exige `gschemas.compiled` cuando hay escritorio o perfil `full`.
    Copia el
    repositorio local al target (`/var/lib/kavrion/repo`) si ocupa <=512 MiB,
    salvo `KAVRION_COPY_REPO=0` explícito (avisa si no se copia). Crea el
@@ -258,9 +296,10 @@ sobre la raíz en marcha. En el sistema instalado se usa `xpm` (por ejemplo
    - elimina el generador
      `/usr/lib/systemd/system-environment-generators/10-arch`;
    - enmascara `archlinux-keyring-wkd-sync.timer`;
-   - parchea `/usr/lib/systemd/systemd` a `262.2-1-kavr` y sustituye
-     `Detected architecture ` por `Detected machine type `, y verifica el
-     parche;
+   - marca la versión de `/usr/lib/systemd/systemd` de forma independiente de
+     la versión: detecta el token `<num>-arch` del binario y lo sustituye por
+     `<num>-kavr`, sustituye `Detected architecture ` por
+     `Detected machine type ` y verifica ambos cambios;
    - escribe `/etc/NetworkManager/conf.d/10-kavrion-dns.conf` con
      `dns=default` y `rc-manager=file`;
    - con `networkmanager=yes` o `KAVRION_ENABLE_NETWORKMANAGER=1` (por
@@ -281,17 +320,21 @@ sobre la raíz en marcha. En el sistema instalado se usa `xpm` (por ejemplo
    fatales (grupos inexistentes avisan).    `sudoers` se valida con `visudo`, con
    drop-in de respaldo si falla. El skel se siembra en el home. No hay
    instrumentación de debug en `install.sh`.
-   Tras configurar el sistema, `install_aur_tools` intenta instalar
-   `xfetch-core-bin` y `xtop-bin` (`X_AUR_XFETCH`/`X_AUR_XTOP`) vía `xpm-aur`
-   como el usuario normal si la red/AUR está disponible (`curl` a
-   `aur.archlinux.org`), salvo `X_AUR_TOOLS=0`, `KAVRION_OFFLINE=1` o repo
-   Arch `file://`. Crea un drop-in temporal `x-aur-install` con
-   `%wheel ALL=(ALL) NOPASSWD: ALL` y
-   `Defaults env_keep += "XPM_ALPM_HOOKS_DIRS"`, prepara
-   `/run/xpm/no-alpm-hooks` y lo elimina siempre al terminar (también en
-   `cleanup`). Un fallo se reporta con aviso claro y no aborta por defecto;
-   `KAVRION_AUR_TOOLS_STRICT=1` lo hace fatal. `xpm-aur` en sí es obligatorio
-   y su ausencia en el target es fatal.
+   Antes de los AUR opcionales, `install_desktop_aur_packages` instala los
+   paquetes de los `desktop-*.aur` con `xpm-aur -S --aur --needed --noconfirm`
+   como usuario normal (con `HOME`/`USER` y `XPM_ALPM_HOOKS_DIRS`), mediante
+   un drop-in temporal `x-aur-install` (`%wheel ALL=(ALL) NOPASSWD: ALL`,
+   `Defaults env_keep += "XPM_ALPM_HOOKS_DIRS"`) que se valida con `visudo` y
+   se elimina siempre; limpia `transaction.lock` antes/después para evitar
+   bloqueos root-owned. En offline (`KAVRION_OFFLINE=1`/repo `file://`) o si
+   AUR no responde, usa los `.xp` prebuilt firmados presentes en el repo
+   Kavrion; si falta alguno o falla `xpm-aur`, el fallo es fatal (la
+   validación posterior también falla). Después, `install_aur_tools` intenta
+   instalar `xfetch-core-bin` y `xtop-bin` (`X_AUR_XFETCH`/`X_AUR_XTOP`) vía
+   `xpm-aur` si la red/AUR está disponible, salvo `X_AUR_TOOLS=0`,
+   `KAVRION_OFFLINE=1` o repo Arch `file://`; un fallo se reporta con aviso
+   claro y no aborta por defecto (`KAVRION_AUR_TOOLS_STRICT=1` lo hace
+   fatal). `xpm-aur` en sí es obligatorio y su ausencia en el target es fatal.
 5. **Aprovisionamiento**: `arch-chroot /mnt /usr/bin/x setup` (con
    `X_ENABLE_NETWORKMANAGER` propagado) y `runuser -u <user> -- x setup
    --user`; los fallos de aprovisionamiento de sistema y usuario son fatales.
@@ -322,13 +365,15 @@ sobre la raíz en marcha. En el sistema instalado se usa `xpm` (por ejemplo
    - consulta de xpm (`--format tsv` con fallback plano), todos los paquetes
      obligatorios (`filesystem`, `bash`, `base`, `archlinux-keyring`,
      `kavrion-kernel-policy`, `kavrion-kernel`, `kavrion-scripts`, `xpm`,
-     `xpkg`, `xpm-aur` y listas `core`/`full`/`desktop`/`virtualization`) y
-     ausencia de kernels Arch;
+     `xpkg`, `xpm-aur` y listas `core`/`full`/`desktop`/`virtualization`,
+     incluidas las listas `.aur`) y ausencia de kernels Arch;
    - ejecutables (systemd, `x`, `xinstall`, `xpm`, `xpkg`, `xpm-aur` con
      `xpm-aur --version`, bash, sudo, nmcli, ssh, objcopy, objdump, bootctl,
      shell del usuario, binarios de escritorio/virtualización), layout del
      kernel, `/etc/kavrion/profile`,
-     política, `x info` y `x kernel list`;
+     política, `x info` y `x kernel list`; `/etc/xpm.conf` con
+     `sig_level="required"`, `alpm_hooks=false`, `scriptlet_allowlist`,
+     `arch_keyring_dir`, repo Kavrion firmado y keyrings con claves públicas;
    - escritorio Hyprland (solo con `desktop=hyprland`): binarios
      `Hyprland`/`start-hyprland`/`hyprctl`/`Xwayland`, entrada
      `/usr/share/wayland-sessions/hyprland.desktop`, target
@@ -357,8 +402,11 @@ sobre la raíz en marcha. En el sistema instalado se usa `xpm` (por ejemplo
      enmascarado), drop-in DNS, unidades user de PipeWire globalmente
      habilitadas con perfil `full` o cualquier escritorio,
      `swayosd-libinput-backend.service` enmascarado con Hyprland,
-     `sddm`/`plasmalogin` con KDE, `libvirtd`/`virtlogd` con virtualización y
-     perfiles WiFi si `X_WIFI_USED=1`;
+     `sddm` Wayland + sesión con Hyprland/Sway/Niri/KDE, `gdm` con GNOME,
+     `plasmalogin` sin habilitar, `libvirtd`/`virtlogd` con virtualización y
+     perfiles WiFi si `X_WIFI_USED=1`; teclado XKB y `user-keyboard.lua`/
+     `environment.d` del usuario, wrappers `davinci`/`davincix` y plugin
+     `timex` desplegado con Hyprland;
    - arranque: `BOOTX64.EFI` y `EFI/systemd/systemd-bootx64.efi` con cabecera
      PE, `loader.conf` default `kavrion.conf` con `timeout 0`, entrada KBI con
      `efi` existente
@@ -382,12 +430,15 @@ arranca en el live. `install.sh` apaga al terminar solo con `X_AUTO=1` y
 `X_POWEROFF=1` o con `kavrion.poweroff=1`/`xfull.poweroff=1` en la cmdline.
 
 Variables útiles de `install.sh`: `KAVRION_REPO_DIR`, `KAVRION_COPY_REPO`
-(`0` evita copiar el repo local), `KAVRION_ARCH_REPO_URL` (repositorio Arch
-local/offline), `X_KAVRION_SIGLEVEL`, `X_KAVRION_INSECURE=1`,
-`KAVRION_OFFLINE=1`, `X_KAVRION_ARCH_MIRROR`, `KAVRION_ENABLE_NETWORKMANAGER`
-(`0` desactiva NetworkManager; por defecto habilitado), `X_KERNEL_ESP_DIR`,
-`X_KERNEL_ESP_IS_DIR=1`, `X_INSTALL_JSON`, `X_CONFIG_OUT`, `X_DRY=1`,
-`X_AUTO=1`, `X_AUTO_DEBUG=1`, `X_POWEROFF=1`, `X_INSTALL_LOG`.
+(`0` evita copiar el repo local), `KAVRION_REPO_PUBLIC_KEY` (clave pública del
+repo firmado si no está en `$KAVRION_REPO_DIR/kavrion.pub`),
+`KAVRION_ARCH_REPO_URL` (repositorio Arch local/offline),
+`KAVRION_OFFLINE=1`, `X_KAVRION_ARCH_MIRROR` (primer mirror Arch),
+`KAVRION_ENABLE_NETWORKMANAGER` (`0` desactiva NetworkManager; por defecto
+habilitado), `X_KERNEL_ESP_DIR`, `X_KERNEL_ESP_IS_DIR=1`, `X_KERNEL_STAGE_DIR`,
+`X_INSTALL_JSON`, `X_CONFIG_OUT`, `X_DRY=1`, `X_AUTO=1`, `X_AUTO_DEBUG=1`,
+`X_POWEROFF=1`, `X_INSTALL_LOG`. No hay variables para desactivar firmas:
+la verificación es obligatoria.
 
 NetworkManager queda habilitado por defecto (`networkmanager=yes` en el JSON o
 `KAVRION_ENABLE_NETWORKMANAGER=1`); se desactiva con `"networkmanager":"no"` en
@@ -408,7 +459,14 @@ así que `/boot` no debe montarse en runtime. Por la misma razón la
 actualización del KBI se hace desde el live/instalador, no desde el sistema
 instalado con el kernel Kavrion.
 
-## 7. Medio live (`iso/`)
+## 7. Medio live (`iso/`, legado) y `mkxiso` (oficial)
+
+El generador oficial de ISO de Kavrion / X Linux es **`mkxiso`**
+(`<workspace>/mkxiso/mkxiso`, ver `mkxiso/README.md`). El perfil `iso/` de
+este repo basado en `mkarchiso` queda **marcado como legado** (encabezados de
+`build-iso.sh`/`profiledef.sh` y aviso al ejecutarse); se conserva para no
+romper laboratorios existentes, pero no es la ruta de release. Su
+`/etc/xpm.conf` live usa firmas requeridas y no contiene mirrors de prueba.
 
 `iso/` es un perfil `mkarchiso`:
 
@@ -512,8 +570,9 @@ Pendientes obligatorios del propietario (cerrados el 2026-12-17):
 
 Otros pendientes:
 
-- construir la ISO en un host con `mkarchiso`/root y validar el arranque
-  interactivo desde el medio con `xinstall`/autoinstalación;
+- construir la ISO real con `mkxiso` (generador oficial) y validar el arranque
+  interactivo/autoinstalación desde el medio; el perfil `mkarchiso` de `iso/`
+  queda como legado;
 - probar el perfil `full` y los escritorios (el repo offline solo tiene el
   conjunto `core`);
 - integrar `xpm`/`xpkg` en su rama `feature/kavrion-kernel` con commit/push

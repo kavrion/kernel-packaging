@@ -125,12 +125,14 @@ select_one DESKTOP "Desktop environment" \
     "Sway (Wayland)" \
     "Hyprland (Wayland)" \
     "Niri (Wayland)" \
-    "KDE Plasma"
+    "KDE Plasma" \
+    "GNOME"
 case "$DESKTOP" in
     Sway*)     DESKTOP="sway" ;;
     Hyprland*) DESKTOP="hyprland" ;;
     Niri*)     DESKTOP="niri" ;;
     KDE*)      DESKTOP="kde" ;;
+    GNOME*)    DESKTOP="gnome" ;;
     *)         DESKTOP="none" ;;
 esac
 

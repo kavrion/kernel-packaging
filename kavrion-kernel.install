@@ -6,8 +6,14 @@
 
 _sync_kernel() {
   if [ -x /usr/lib/kavrion/kernel/kavrion-kernel-sync ]; then
-    /usr/lib/kavrion/kernel/kavrion-kernel-sync || true
+    if /usr/lib/kavrion/kernel/kavrion-kernel-sync; then
+      return 0
+    fi
+    echo "kavrion-kernel: WARNING: boot sync failed; run 'x kernel sync' from the live medium" >&2
+    return 1
   fi
+  echo "kavrion-kernel: kavrion-kernel-sync helper missing" >&2
+  return 1
 }
 
 post_install() {
@@ -19,5 +25,5 @@ post_upgrade() {
 }
 
 pre_remove() {
-  echo "kavrion-kernel: keeping the current boot generation; run x gen prune"
+  echo "kavrion-kernel: keeping the current boot entry and KBI; use 'x kernel list' / 'x kernel rollback'"
 }

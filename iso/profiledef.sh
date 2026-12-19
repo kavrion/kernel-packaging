@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# LEGACY mkarchiso profile (kept for reference); the official ISO generator is
+# mkxiso (<workspace>/mkxiso). See docs/instalador-y-iso.md.
 # shellcheck disable=SC2034
 
 iso_name="kavrion"

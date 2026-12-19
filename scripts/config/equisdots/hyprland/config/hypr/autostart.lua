@@ -17,8 +17,8 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("/usr/lib/pam_kwallet_init || gnome-keyring-daemon --start --components=secrets,pkcs11")
     hl.exec_cmd("gnome-keyring-daemon --start --components=secrets 2>/dev/null")
 
-    -- Authentication agent (with fallback paths for KDE and GNOME)
-    hl.exec_cmd("/usr/lib/polkit-kde-authentication-agent-1 || /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 || /usr/libexec/polkit-kde-authentication-agent-1")
+    -- Authentication agent: hyprpolkitagent first, then KDE/GNOME fallbacks.
+    hl.exec_cmd("/usr/lib/hyprpolkitagent/hyprpolkitagent || /usr/bin/hyprpolkitagent || /usr/lib/polkit-kde-authentication-agent-1 || /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 || /usr/libexec/polkit-kde-authentication-agent-1")
 
     -- XDG Desktop Portal
     hl.exec_cmd("dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP")
@@ -91,8 +91,8 @@ hl.on("hyprland.start", function()
     -- ~/.config/hypr/scripts/idle-mode.sh.
     hl.exec_cmd("~/.config/hypr/scripts/idle-mode.sh boot")
 
-    -- Volume listener
-    hl.exec_cmd("~/.config/hypr/scripts/volume_listener.sh")
+    -- Volume OSD: the shell draws its own OSD and swayosd is masked, so the
+    -- legacy listener is not autostarted (kept for opt-in use only).
 
     -- Update notifier
     hl.exec_cmd("~/.config/hypr/scripts/update_notifier.sh")

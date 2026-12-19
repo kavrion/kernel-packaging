@@ -27,9 +27,13 @@ set -euo pipefail
 # Env:
 #   X_HYPR_CONFIG     packaged config tree (default: /usr/share/x/config)
 #   X_HYPR_SOURCE     snapshot root override (tests/dev; $X_HYPR_SOURCE/equisdots)
-#   X_HYPR_REF        branch/commit of the equisdots/dots fallback (default: main)
-#   X_HYPR_ONLINE     1 = ignore the bundled snapshot; install the latest stack
-#   X_APP_REF         branch/ref for the app configs (kitty/starship/nvim; main)
+#   X_HYPR_REF        pinned tag/commit of the equisdots/dots fallback (default: v1.0.0)
+#   X_HYPR_ONLINE     1 = ignore the bundled snapshot; install the pinned online stack
+#   X_APP_REF         pinned ref for app configs (kitty/starship/nvim; default: v1.0.0)
+#   X_HYPR_FONT_URL   pinned Hack Nerd Font URL (defaults to X_APP_REF tag)
+#   X_HYPR_FONT_SHA256 expected SHA-256 of the font (optional verification)
+#   X_HYPR_XWWW_BIN_DIR local dir with xwww + xwww-daemon (offline install)
+#   XWWW_VERSION      pinned xwww release tag (default: v0.13.2)
 #   X_HYPR_BASE       equisdots data dir (default: ~/.local/share/equisdots)
 #   X_HYPR_DRYRUN     1 = resolve the source and print the plan only
 #   X_HYPR_OFFLINE    1 = force offline mode (never clone; error if no snapshot)
@@ -42,7 +46,9 @@ if [[ "$(id -u)" -eq 0 ]]; then
     error "hyprland setup must run as the target user, not root"
 fi
 
-X_HYPR_REF="${X_HYPR_REF:-main}"
+X_HYPR_REF="${X_HYPR_REF:-v1.0.0}"
+X_APP_REF="${X_APP_REF:-v1.0.0}"
+XWWW_VERSION="${XWWW_VERSION:-v0.13.2}"
 X_HYPR_CONFIG="${X_HYPR_CONFIG:-/usr/share/x/config}"
 BASE="${X_HYPR_BASE:-${XDG_DATA_HOME:-$HOME/.local/share}/equisdots}"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/x"
@@ -54,20 +60,40 @@ UPSTREAM_URL="https://github.com/equisdots/dots.git"
 
 root() { sudo "$@"; }
 
+# Clone a repository at a pinned tag/branch/commit (not an unpinned moving
+# branch when a tag or commit is available).
+git_clone_ref() {
+    local url="$1" ref="$2" dest="$3"
+    rm -rf "$dest" 2>/dev/null || true
+    if git clone -q --depth 1 --branch "$ref" "$url" "$dest" 2>/dev/null; then
+        return 0
+    fi
+    rm -rf "$dest" 2>/dev/null || true
+    git clone -q --depth 1 "$url" "$dest" 2>/dev/null || return 1
+    if git -C "$dest" fetch -q --depth 1 origin "$ref" 2>/dev/null &&
+       git -C "$dest" checkout -q --detach FETCH_HEAD 2>/dev/null; then
+        return 0
+    fi
+    if [[ "$ref" != "main" ]]; then
+        rm -rf "$dest" 2>/dev/null || true
+        warn "pinned ref '$ref' not found for $url"
+        return 1
+    fi
+    return 0
+}
+
 # Online mode also fetches the app configs (the snapshot is skipped). The
 # normalized layout mirrors packaging/vendor-config.sh: kitty/, starship/, nvim/.
 prepare_online_app_configs() {
-    local ref="${X_APP_REF:-main}" tmp="$CACHE/appconfigs"
+    local ref="${X_APP_REF:-v1.0.0}" tmp="$CACHE/appconfigs"
     APP_CFG=""
     rm -rf "$tmp" 2>/dev/null || return 0
     mkdir -p "$tmp" 2>/dev/null || return 0
-    if ! git clone -q --depth 1 --branch "$ref" \
-            https://github.com/xscriptor-colors/terminal.git "$tmp/terminal"; then
+    if ! git_clone_ref https://github.com/xscriptor-colors/terminal.git "$ref" "$tmp/terminal"; then
         warn "app configs: could not clone xscriptor-colors/terminal ($ref)"
         return 0
     fi
-    git clone -q --depth 1 --branch "$ref" \
-        https://github.com/xscriptor-colors/nvim.git "$tmp/nvim" \
+    git_clone_ref https://github.com/xscriptor-colors/nvim.git "$ref" "$tmp/nvim" \
         || warn "app configs: could not clone xscriptor-colors/nvim ($ref)"
     mkdir -p "$tmp/x/kitty/themes" "$tmp/x/starship"
     [[ -f "$tmp/terminal/emulators/kitty/config" ]] \
@@ -124,8 +150,9 @@ fi
 if [[ "$MODE" == "online" ]]; then
     SRC="$(mktemp -d "$CACHE/equisdots-dots.XXXXXX")"
     [[ "${X_HYPR_KEEP_SRC:-0}" != "1" ]] && trap 'rm -rf "$SRC"' EXIT
-    log "cloning $UPSTREAM_URL (branch $X_HYPR_REF)"
-    git clone -q --depth 1 --branch "$X_HYPR_REF" "$UPSTREAM_URL" "$SRC/dots"
+    log "cloning $UPSTREAM_URL (pinned ref $X_HYPR_REF)"
+    git_clone_ref "$UPSTREAM_URL" "$X_HYPR_REF" "$SRC/dots" || \
+        error "could not clone $UPSTREAM_URL at pinned ref $X_HYPR_REF"
     DOTS_BIN="$SRC/dots/dots"
 fi
 
@@ -277,9 +304,9 @@ sync_tree() { # src dst [extra rsync args...] : src/. -> dst/ , no-op if src mis
 }
 
 # Stage a vendored repo into BASE unless a managed (git) clone already exists.
-stage_repo() { # name
-    local name="$1"
-    local src="$CFG/equisdots/$name" dst="$BASE/$name"
+stage_repo() { # name [source-name]
+    local name="$1" srcname="${2:-$1}"
+    local src="$CFG/equisdots/$srcname" dst="$BASE/$name"
     [[ -d "$src" ]] || return 0
     if [[ -d "$dst/.git" ]]; then
         log "payload: keeping the managed clone of $name"
@@ -297,10 +324,16 @@ write_wrappers() {
 # equisdots · theme-sync wrapper (engine lives in its own repo)
 exec "$BASE/theme-sync/theme-sync.sh" "\$@"
 WRAP
+    cat > "$BIN/davinci" <<WRAP
+#!/usr/bin/env bash
+# equisdots · davinci wrapper (kernel lives in its own repo)
+exec "$BASE/davinci/davinci.sh" "\$@"
+WRAP
+    # Compatibility alias for the old wrapper name.
     cat > "$BIN/davincix" <<WRAP
 #!/usr/bin/env bash
-# equisdots · davincix wrapper (kernel lives in its own repo)
-exec "$BASE/davincix/davincix.sh" "\$@"
+# equisdots · davincix compatibility wrapper
+exec "$BASE/davinci/davinci.sh" "\$@"
 WRAP
     cat > "$BIN/dots" <<WRAP
 #!/usr/bin/env bash
@@ -312,18 +345,58 @@ WRAP
 # equisdots · timex wrapper (engine lives in its own repo)
 exec "$BASE/timex/core/timex.sh" "\$@"
 WRAP
-    chmod +x "$BIN/theme-sync" "$BIN/davincix" "$BIN/dots" "$BIN/timex" 2>/dev/null || true
+    chmod +x "$BIN/theme-sync" "$BIN/davinci" "$BIN/davincix" "$BIN/dots" "$BIN/timex" 2>/dev/null || true
+}
+
+deploy_offline_plugin() { # id src-dir
+    local id="$1" src="$2" srcid defaults
+    [[ -f "$src/plugin.json" ]] || return 0
+    if has_cmd jq; then
+        srcid="$(jq -r '.id // empty' "$src/plugin.json" 2>/dev/null || true)"
+        [[ -z "$srcid" || "$srcid" == "$id" ]] || {
+            warn "plugin $id: manifest declares id '$srcid'; skipping"
+            return 0
+        }
+    fi
+    log "plugin $id: UI -> $QS/ui/plugins/$id"
+    sync_tree "$src" "$QS/ui/plugins/$id" --delete --exclude '.git*' --exclude 'docs/'
+    mkdir -p "$HYPR/plugins/$id" 2>/dev/null || return 0
+    cp -f "$src/plugin.json" "$HYPR/plugins/$id/plugin.json"
+    if [[ -f "$src/hypr.lua" ]]; then
+        cp -f "$src/hypr.lua" "$HYPR/plugins/$id/hypr.lua"
+    fi
+    if [[ -d "$src/scripts" ]]; then
+        sync_tree "$src/scripts" "$HYPR/plugins/$id/scripts" --exclude '.git*'
+        find "$HYPR/plugins/$id/scripts" -name '*.sh' -exec chmod +x {} + 2>/dev/null || true
+    fi
+    if has_cmd jq; then
+        defaults="$(jq -r '.defaults // empty' "$src/plugin.json" 2>/dev/null || true)"
+        if [[ -n "$defaults" && -f "$src/$defaults" ]]; then
+            cp -f "$src/$defaults" "$HYPR/plugins/$id/defaults.json" 2>/dev/null || true
+            [[ -f "$HYPR/plugins/$id/settings.json" ]] ||                 cp -f "$src/$defaults" "$HYPR/plugins/$id/settings.json" 2>/dev/null || true
+        fi
+    fi
+    log "plugin $id: runtime -> $HYPR/plugins/$id"
 }
 
 offline_payload() {
     log "payload: staging the equisdots snapshot into $BASE"
     mkdir -p "$BASE" 2>/dev/null || true
-    local r
-    for r in dots hyprland shell palettes theme-sync davincix timex login; do
-        stage_repo "$r"
-    done
+    # Migrate the old davincix directory name to the upstream davinci layout.
+    if [[ -d "$BASE/davincix" && ! -d "$BASE/davinci" ]]; then
+        mv "$BASE/davincix" "$BASE/davinci" 2>/dev/null || true
+    fi
+    stage_repo dots
+    stage_repo hyprland
+    stage_repo shell
+    stage_repo palettes
+    stage_repo theme-sync
+    stage_repo davinci davincix
+    stage_repo timex
+    stage_repo login
     write_wrappers
     find "$BASE/timex" -name '*.sh' -exec chmod +x {} + 2>/dev/null || true
+    find "$BASE/davinci" -name '*.sh' -exec chmod +x {} + 2>/dev/null || true
 
     # hyprland: config + app configs + scripts (mirrors dots sync_repo)
     log "hyprland: config -> $HYPR"
@@ -349,8 +422,15 @@ offline_payload() {
     # shell: Quickshell UI -> quickshell/ (palettes are a frozen contract and
     # survive under dock/; rsync --delete purges stale shell files when present).
     log "shell: quickshell -> $QS"
-    sync_tree "$BASE/shell" "$QS" --delete --exclude '.git*' --exclude 'docs/' --exclude 'dock/'
+    sync_tree "$BASE/shell" "$QS" --delete --exclude '.git*' --exclude 'docs/' \
+        --exclude 'dock/' --exclude 'ui/plugins/' --exclude 'plugins-registry.json'
     find "$QS" -name '*.sh' -exec chmod +x {} + 2>/dev/null || true
+    local pdir id
+    for pdir in "$BASE"/*; do
+        [[ -f "$pdir/plugin.json" ]] || continue
+        id="$(basename "$pdir")"
+        deploy_offline_plugin "$id" "$pdir" || true
+    done
 
     # palettes -> quickshell/dock/palettes (the old index.json is regenerated
     # from the palettes repo, which is now the owner of the ordered list).
@@ -358,7 +438,6 @@ offline_payload() {
     mkdir -p "$QS/dock/palettes" 2>/dev/null || true
     rm -f "$QS/dock/palettes/index.json"
     cp -f "$BASE/palettes"/*.json "$QS/dock/palettes/" 2>/dev/null || true
-    sync_tree "$BASE/timex/ui" "$QS/ui/timex" --delete --exclude '.git*' --exclude 'docs/'
 
     # settings.json is ALWAYS default_settings.json + the user's values.
     if [[ ! -f "$HYPR/settings.json" && -f "$HYPR/default_settings.json" ]]; then
@@ -426,21 +505,30 @@ fi
 # snapshots without the hub still need a valid (empty) registry so the shell
 # Plugins page does not warn.
 ensure_plugins_registry() {
-    local reg="$QS/plugins-registry.json"
+    local reg="$QS/plugins-registry.json" tmp=""
     mkdir -p "$QS" 2>/dev/null || true
     if [[ -s "$BASE/plugins/registry.json" ]]; then
         cp -f "$BASE/plugins/registry.json" "$reg" 2>/dev/null || true
+        return 0
     fi
-    if [[ ! -s "$reg" ]]; then
-        cat > "$reg" <<'EOF'
-{
-  "version": 1,
-  "plugins": []
-}
-EOF
-        log "plugins: seeded an empty registry -> $reg"
-    elif has_cmd jq && ! jq -e . "$reg" >/dev/null 2>&1; then
-        warn "plugins-registry.json is invalid JSON; replacing with an empty registry"
+    if has_cmd jq; then
+        tmp="$(mktemp)"
+        local entries='[]' pdir
+        for pdir in "$BASE"/*; do
+            [[ -f "$pdir/plugin.json" ]] || continue
+            if jq -e '.id | type == "string" and length > 0' "$pdir/plugin.json" >/dev/null 2>&1; then
+                entries="$(jq --argjson e "$(jq -c '{id, name, version, author, description, type}' "$pdir/plugin.json")" '. + [$e]' <<<"$entries")"
+            fi
+        done
+        if jq -n --argjson entries "$entries" '{version: 1, plugins: $entries}' > "$tmp" 2>/dev/null; then
+            mv -f "$tmp" "$reg"
+            log "plugins: registry seeded from local plugin manifests -> $reg"
+            return 0
+        fi
+        rm -f "$tmp"
+    fi
+    if [[ ! -s "$reg" ]] || { has_cmd jq && ! jq -e . "$reg" >/dev/null 2>&1; }; then
+        warn "plugins-registry.json is invalid or missing; seeding an empty registry"
         cat > "$reg" <<'EOF'
 {
   "version": 1,
@@ -488,13 +576,19 @@ ensure_default_wallpaper() {
 }
 ensure_default_wallpaper
 
-# --- xwww wallpaper daemon (davincix needs it) ------------------------------
-# The standalone installer lives in equisdots/dots; it downloads the
-# checksum-verified release (source build as fallback) into /usr/local/bin.
+# --- xwww wallpaper daemon (davinci needs it) -------------------------------
+# Offline installs may provide a trusted local directory with the two
+# binaries; otherwise the pinned installer downloads and verifies its release
+# (source build fallback) into /usr/local/bin.
 if ! has_cmd xwww-daemon; then
-    if [[ -x "$XWWW_SRC" ]]; then
-        echo "== xwww (wallpaper daemon)"
-        bash "$XWWW_SRC" || warn "xwww installation failed (wallpaper daemon)"
+    XWWW_PREBUILT="${X_HYPR_XWWW_BIN_DIR:-${XWWW_PREBUILT_DIR:-}}"
+    if [[ -n "$XWWW_PREBUILT" && -x "$XWWW_PREBUILT/xwww" && -x "$XWWW_PREBUILT/xwww-daemon" ]]; then
+        echo "== xwww (prebuilt local binaries)"
+        root install -Dm755 "$XWWW_PREBUILT/xwww" "$XWWW_PREBUILT/xwww-daemon" /usr/local/bin/ || \
+            warn "xwww: could not install prebuilt binaries"
+    elif [[ -x "$XWWW_SRC" ]]; then
+        echo "== xwww (pinned $XWWW_VERSION)"
+        XWWW_VERSION="$XWWW_VERSION" bash "$XWWW_SRC" || warn "xwww installation failed (wallpaper daemon)"
     else
         warn "xwww installer not found; install it later with: dots system"
     fi
@@ -535,15 +629,43 @@ printf 'LOCAL_VERSION="%s"\n' "$V" > "$HOME/.local/state/equisdots-version"
 
 # --- fonts -----------------------------------------------------------------
 FONT="$HOME/.local/share/fonts/HackNerdFont-Regular.ttf"
+SYSTEM_FONT=""
+for cand in /usr/share/fonts/HackNerdFont-Regular.ttf \
+            /usr/share/fonts/TTF/HackNerdFont-Regular.ttf \
+            /usr/share/fonts/hack-nerd/HackNerdFont-Regular.ttf; do
+    [[ -s "$cand" ]] && { SYSTEM_FONT="$cand"; break; }
+done
+if [[ -z "$SYSTEM_FONT" && -d /usr/share/fonts ]]; then
+    SYSTEM_FONT="$(find /usr/share/fonts -iname 'HackNerdFont-Regular.ttf' -print -quit 2>/dev/null || true)"
+fi
+if [[ ! -f "$FONT" && -n "$SYSTEM_FONT" && -s "$SYSTEM_FONT" ]]; then
+    mkdir -p "$HOME/.local/share/fonts"
+    cp -f "$SYSTEM_FONT" "$FONT" 2>/dev/null || true
+fi
 if [[ ! -f "$FONT" ]]; then
     echo "== font"
     mkdir -p "$HOME/.local/share/fonts"
-    wget -q -O "$FONT" \
-        "https://raw.githubusercontent.com/xscriptor-colors/terminal/main/assets/fonts/HackNerdFont/HackNerdFont-Regular.ttf" \
-        || warn "font download failed"
+    FONT_REF="${X_FONT_REF:-$X_APP_REF}"
+    FONT_URL="${X_HYPR_FONT_URL:-https://raw.githubusercontent.com/xscriptor-colors/terminal/${FONT_REF}/assets/fonts/HackNerdFont/HackNerdFont-Regular.ttf}"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --max-time 20 -o "$FONT" "$FONT_URL" || warn "font download failed ($FONT_URL)"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q --timeout=20 -T 20 -O "$FONT" "$FONT_URL" || warn "font download failed ($FONT_URL)"
+    else
+        warn "neither curl nor wget available for font download"
+    fi
+    if [[ -f "$FONT" && -n "${X_HYPR_FONT_SHA256:-}" ]]; then
+        actual="$(sha256sum "$FONT" | cut -d' ' -f1)"
+        if [[ "$actual" != "$X_HYPR_FONT_SHA256" ]]; then
+            warn "font checksum mismatch (expected $X_HYPR_FONT_SHA256, got $actual); removing"
+            rm -f "$FONT"
+        fi
+    fi
     fc-cache -f >/dev/null 2>&1 || true
 fi
-root bash -c "cp '$FONT' /usr/share/fonts/ 2>/dev/null; fc-cache -f >/dev/null 2>&1 || true" || true
+if [[ -f "$FONT" ]]; then
+    root bash -c "cp '$FONT' /usr/share/fonts/ 2>/dev/null; fc-cache -f >/dev/null 2>&1 || true" || true
+fi
 
 # --- SDDM login theme (equisdots/login) -------------------------------------
 echo "== sddm login theme"
@@ -552,7 +674,7 @@ if [[ -x "$LOGIN_SRC/install.sh" ]]; then
 elif [[ "$MODE" == "online" ]]; then
     log "login repo not found; cloning equisdots/login..."
     mkdir -p "$BASE"
-    if git clone -q --depth 1 https://github.com/equisdots/login "$BASE/login" 2>/dev/null; then
+    if git_clone_ref https://github.com/equisdots/login.git "${X_LOGIN_REF:-$X_HYPR_REF}" "$BASE/login" 2>/dev/null; then
         bash "$BASE/login/install.sh" || warn "login theme installation failed"
     else
         warn "could not clone equisdots/login; skipping the SDDM theme"
@@ -572,7 +694,9 @@ fi
 # --- services ---------------------------------------------------------------
 echo "== services"
 root systemctl enable NetworkManager.service 2>/dev/null || true
-if [[ "${X_HYPR_ENABLE_SDDM:-0}" == "1" ]]; then
+hypr_sddm="${X_HYPR_ENABLE_SDDM:-auto}"
+if [[ "$hypr_sddm" == "1" || "$hypr_sddm" == "true" ]] || \
+   { [[ "$hypr_sddm" == "auto" ]] && has_cmd sddm; }; then
     root systemctl enable sddm.service 2>/dev/null || true
 fi
 root systemctl enable power-profiles-daemon.service 2>/dev/null || true
@@ -591,7 +715,7 @@ systemctl --user enable easyeffects.service 2>/dev/null || true
 # (read-only: it is the repo's own installer). When the driver is already
 # there, complete the equisdots GPU-mode feature (envycontrol + sudoers rule)
 # only if it is missing.
-if has_cmd lspci && lspci 2>/dev/null | grep -qiE 'vga.*nvidia|3d.*nvidia'; then
+if has_cmd lspci && grep -qiE 'vga.*nvidia|3d.*nvidia' <<< "$(lspci 2>/dev/null || true)"; then
     nvidia_installed=0
     if has_cmd xpm; then
         for nvidia_pkg in nvidia nvidia-dkms nvidia-open nvidia-open-dkms; do
@@ -663,5 +787,5 @@ ensure_zsh_starship_init() {
 ensure_zsh_starship_init
 
 echo "hyprland setup complete. Reboot and select Hyprland in SDDM."
-log "user-level commands available: dots, theme-sync, davincix, timex (~/.local/bin)"
+log "user-level commands available: dots, theme-sync, davinci, davincix, timex (~/.local/bin)"
 log "recovery from a TTY: x setup --user (re-deploy) / dots install (payload update)"

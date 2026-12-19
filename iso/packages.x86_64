@@ -26,6 +26,7 @@ curl
 wget
 git
 gnupg
+binutils
 jq
 tar
 unzip

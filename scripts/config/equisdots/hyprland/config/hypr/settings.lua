@@ -104,10 +104,12 @@ hl.config({
 
 hl.config({
     input = {
-        kb_layout  = "es",
-        kb_variant = "",
+        -- Defaults come from the session environment; the installer writes
+        -- ~/.config/hypr/config/user-keyboard.lua from KEYMAP/locale.
+        kb_layout  = os.getenv("XKB_DEFAULT_LAYOUT") or "us",
+        kb_variant = os.getenv("XKB_DEFAULT_VARIANT") or "",
         kb_model   = "",
-        kb_options = "grp:alt_shift_toggle",
+        kb_options = os.getenv("XKB_DEFAULT_OPTIONS") or "grp:alt_shift_toggle",
         kb_rules   = "",
 
         follow_mouse  = 1,

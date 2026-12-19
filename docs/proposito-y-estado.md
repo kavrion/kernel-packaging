@@ -24,30 +24,45 @@ crate**: no tiene `Cargo.toml` y no se compila con `cargo`.
 - `kavrion-kernel-policy` es un paquete de datos TOML que xpm lee y valida; no
   ejecuta código en el gestor.
 - `kavrion-scripts` aporta `x` (`x setup`, `x kernel sync`, `x kernel list`,
-  `x info`, `x update`), las fases de aprovisionamiento y los scripts de
-  `xinstall`.
+  `x kernel rollback`, `x info`, `x update`), las fases de aprovisionamiento y
+  los scripts de `xinstall`.
 - `x kernel sync` construye el KBI (PE + sección `.kavrion` con el initramfs),
-  escribe la entrada `systemd-boot` y el initramfs de fallback. No incluye
-  `xgen`; las generaciones/rollback quedan como integración futura.
-- El instalador `xinstall` usa xpm con repos Arch + repositorio local
-  `kavrion` generado por `xpkg` (`.xp` + `kavrion.db`/`kavrion.files`),
-  incluidas `xpm`, `xpkg` y `xpm-aur` como herramientas obligatorias. Crea
-  raíz ext4, instala paquetes, aprovisiona, instala `systemd-boot` + KBI y
-  valida UEFI. No ofrece LUKS ni btrfs. `install.sh` aplica identidad Kavrion
-  en `/etc/os-release`, `/usr/lib/os-release` e `/etc/issue`, elimina el
-  generador `10-arch`, enmascara `archlinux-keyring-wkd-sync.timer`, parchea
-  systemd a `262.2-1-kavr` y `Detected machine type`, pre-genera/copia
-  `hwdb.bin` y enmascara `systemd-hwdb-update.service`, habilita
-  `getty@tty1`, deshabilita `serial-getty@ttyS0` y escribe
+  lo verifica (PE/EFI/subsistema/bytes del initramfs) antes de cambiar el
+  default, escribe la entrada `systemd-boot`, el initramfs de fallback, una
+  entrada `kavrion-previous.conf` y backups; conserva `current`. `--stage`
+  prepara la actualización offline en `/var/lib/kavrion/boot-stage` y
+  `x kernel rollback` vuelve a una versión anterior verificada. No incluye
+  `xgen`; las generaciones completas quedan como integración futura.
+- El instalador `xinstall` usa xpm con mirrors oficiales de Arch + repositorio
+  Kavrion firmado (`sig_level="required"` para paquetes y bases Kavrion; Arch
+  con paquetes `required` y base `optional`) generado por `xpkg` (`.xp` +
+  `.sig` + `kavrion.db`/`kavrion.files`/`kavrion.pub`), incluidas `xpm`, `xpkg`
+  y `xpm-aur` como herramientas obligatorias. Prepara los keyrings
+  `/etc/xpm/gnupg` y `/etc/pacman.d/gnupg`, escribe `/etc/xpm.conf` con
+  `alpm_hooks=false`, `arch_repositories=true`, `arch_keyring_dir` y
+  `scriptlet_allowlist`, y rechaza repositorios sin firmar. Crea raíz ext4,
+  instala paquetes oficiales y AUR (estos con `xpm-aur` como usuario normal;
+  offline usa `.xp` prebuilt firmados del repo), aprovisiona, instala
+  `systemd-boot` + KBI y valida UEFI. No ofrece LUKS ni btrfs. `install.sh`
+  aplica identidad Kavrion en `/etc/os-release`, `/usr/lib/os-release` e
+  `/etc/issue`, elimina el generador `10-arch`, enmascara
+  `archlinux-keyring-wkd-sync.timer`, marca systemd como `<version>-kavr` de
+  forma independiente de la versión (`detecta el token -arch del binario`) y
+  sustituye `Detected architecture ` por `Detected machine type `, pre-genera/
+  copia `hwdb.bin`, enmascara `systemd-hwdb-update.service`, habilita
+  `getty@tty1`, deshabilita `serial-getty@ttyS0`, escribe
   `/etc/NetworkManager/conf.d/10-kavrion-dns.conf` (`dns=default`,
-  `rc-manager=file`). NetworkManager queda habilitado por defecto y se
-  desactiva con `"networkmanager":"no"` en el JSON o
+  `rc-manager=file`), configura SDDM Wayland (`DisplayServer=wayland` +
+  `CompositorCommand` weston o kwin_wayland), entradas de sesión
+  Hyprland/Sway/Niri/KDE/GNOME y teclado XKB desde `KEYMAP`. NetworkManager
+  queda habilitado por defecto y se desactiva con `"networkmanager":"no"` o
   `KAVRION_ENABLE_NETWORKMANAGER=0`. Los fallos de aprovisionamiento y de
-  validación son fatales: `installer/validate.sh` valida el target y
-  `install.sh` muere con `post-install validation failed` antes de
-  `KAVRION_INSTALL_DONE`. La autoinstalación acepta `KAVRION_AUTO=1` o
-  `kavrion.auto=1`/`xauto=1` y falla de forma no cero si falta `cidata` o el
-  JSON. No incluye instrumentación de debug.
+  validación son fatales: `installer/validate.sh` valida el target (incluido
+  `/etc/xpm.conf`, keyrings, SDDM/sesiones y teclado) y `install.sh` muere con
+  `post-install validation failed` antes de `KAVRION_INSTALL_DONE`. La
+  autoinstalación acepta `KAVRION_AUTO=1` o `kavrion.auto=1`/`xauto=1` y falla
+  de forma no cero si falta `cidata` o el JSON. No incluye instrumentación de
+  debug.
 - Identidad y arranque instalados (2026-12-17): `uname -a` muestra
   `Linux kavrion 0.1.0-kavrion #1 Kavrion 0.1.0 x86_64 GNU/Linux`,
   `hostnamectl` muestra `Operating System: Kavrion` / `Kernel: Linux
@@ -63,16 +78,30 @@ crate**: no tiene `Cargo.toml` y no se compila con `cargo`.
   (`kavrion-kernel-src-<pkgver>.tar.zst`/`.tar.gz`, `SHA256SUMS` y `README`),
   pero el `PKGBUILD` todavía no declara ese tarball en `source=()` ni se
   valida en un chroot limpio.
-- `iso/` contiene el perfil `mkarchiso`, `build-iso.sh`, `.bash_profile` con
-  autologin en `getty@tty1` y hooks de arranque del instalador; `build-iso.sh`
-  verifica `kavrion.db`/`.files` y al menos 6 `.xp` y falla si `mkarchiso` no
-  produce una ISO no vacía. La ISO real desde el medio sigue pendiente de
-  construirse en un host con `mkarchiso` y root.
+- `iso/` contiene el perfil **legado** de `mkarchiso`, `build-iso.sh`,
+  `.bash_profile`/`.zlogin` con autologin en `getty@tty1` y hooks de arranque
+  del instalador; está marcado como legado y el generador oficial de ISO es
+  `mkxiso` (`<workspace>/mkxiso`). `build-iso.sh` mantiene la verificación de
+  `kavrion.db`/`.files` y al menos 6 `.xp`, con firmas requeridas (sin
+  niveles deshabilitados), pero su uso para release queda retirado. La ISO
+  real con `mkxiso` sigue pendiente.
 
 ## Validación local
 
+- **2026-12-19 (esta oleada):** `bash tests/run.sh` OK (204 comprobaciones
+  `ok`, 0 fallos; `policy: ok`, `kernel-sync-test: OK` con KBI verificado,
+  staging y rollback, `installer-test: OK`, `shellcheck -S warning` limpio;
+  `sb-sign-test` omitido por falta de `sbsign`/`sbverify`/`openssl`).
+  `tools/build-packages.sh` con `CARGO_TARGET_DIR` y una clave OpenPGP de
+  laboratorio fuera del repo generó 11 `.xp` firmados (6 base + 5 extras AUR),
+  `kavrion.db`/`.files`/`history.json` con `.sig` y `kavrion.pub`;
+  `KAVRION_REQUIRE_SIGNED_REPO=1` sin clave falla como se espera. Con el `xpm`
+  construido, un `sync` contra el repo `file://` firmado y la instalación de
+  `kavrion-kernel-policy` verificaron las firmas con el keyring del target.
+  No se repitió la E2E QEMU/OVMF (requiere ISO/medio y claves de producción).
 - `cargo test --workspace`, `cargo fmt --check` y `cargo clippy` (host y UEFI)
-  en el workspace: OK. `tests/run.sh` de `kernel-packaging`: OK (incluye
+  en el workspace: OK (última ejecución de la oleada anterior).
+  `tests/run.sh` de `kernel-packaging`: OK (incluye
   `bash -n installer/validate.sh` y las pruebas ampliadas de
   `installer-test.sh`).
 - E2E QEMU/OVMF offline del perfil `core` con validación: 210 paquetes
@@ -121,8 +150,9 @@ Cerrados el 2026-12-17:
 
 ## Pendientes restantes
 
-- Construir la ISO real en un host con `mkarchiso` y validar `xinstall`
-  interactivo y autoinstalación desde el medio.
+- Construir la ISO real con `mkxiso` (generador oficial) y validar `xinstall`
+  interactivo y autoinstalación desde el medio; el perfil `mkarchiso` de
+  `iso/` es legado.
 - Probar el perfil `full` y los escritorios (el repo offline solo tiene el
   conjunto `core`).
 - Integrar/commitear `xpm`/`xpkg` en su rama `feature/kavrion-kernel` y

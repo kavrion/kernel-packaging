@@ -19,7 +19,9 @@ provider_conflicts = [
 ]
 
 [profiles.kavrion]
-arch_repositories = false
+# Arch userland repositories are enabled for the default profile as well; the
+# kernel remains kavrion-kernel (Arch kernels stay blocked below).
+arch_repositories = true
 kernel_provider = "kavrion-kernel"
 modules = "signed"
 dkms = "warn"
@@ -110,23 +112,38 @@ deny_commands = [
   "/usr/bin/mkinitcpio",
   "/usr/bin/depmod",
   "/usr/bin/pacman",
+  "/usr/share/libalpm/scripts/systemd-hook",
+  "/usr/share/libalpm/scripts/depmod",
+  "/usr/share/libalpm/scripts/mkinitcpio",
+  "/usr/share/libalpm/scripts/mkinitcpio-remove",
+  "/usr/share/libalpm/scripts/dkms",
+  "/usr/share/libalpm/scripts/dracut-install",
+  "/usr/share/libalpm/scripts/dracut-remove",
 ]
 skip_scriptlets = [
   "kavrion-kernel",
   "kavrion-kernel-policy",
   "kavrion-kernel-headers",
   "kavrion-module-*",
+  "linux",
+  "linux-*",
+  "mkinitcpio",
+  "mkinitcpio-*",
+  "dkms",
+  "*-dkms",
+  "nvidia",
+  "nvidia-*",
 ]
 
 [[actions]]
 package = "kavrion-kernel"
 action = "kernel-sync"
-operations = ["install", "upgrade", "remove"]
+operations = ["install", "upgrade"]
 
 [[actions]]
 package = "kavrion-kernel-policy"
 action = "policy-reload"
-operations = ["install", "upgrade", "remove"]
+operations = ["install", "upgrade"]
 
 [[actions]]
 package = "kavrion-module-*"

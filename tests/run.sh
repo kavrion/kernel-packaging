@@ -15,6 +15,8 @@ bash -n tests/sb-sign-test.sh
 bash -n tests/kernel-sync-test.sh
 bash -n tests/installer-test.sh
 bash -n installer/validate.sh
+bash -n installer/xpm_conf.sh
+bash -n installer/desktop.sh
 bash -n installer/guard.sh
 bash -n tools/build-packages.sh
 bash -n iso/build-iso.sh
@@ -25,6 +27,8 @@ for f in scripts/bin/x-*.sh scripts/install/*.sh scripts/install/helpers/*.sh \
          scripts/config/equisdots/hyprland/scripts/init.sh \
          scripts/config/equisdots/hyprland/scripts/glass-sync.sh \
          scripts/config/equisdots/hyprland/scripts/quickshell-start.sh \
+         scripts/config/equisdots/dots/scripts/install-xwww.sh \
+         scripts/config/equisdots/hyprland/scripts/volume_listener.sh \
          installer/*.sh installer/xinstall iso/airootfs/root/.automated_script.sh; do
   bash -n "$f"
 done
@@ -36,21 +40,24 @@ if command -v cc >/dev/null 2>&1 && command -v cpio >/dev/null 2>&1; then
   bash initramfs/build.sh "$initrd_tmp" >/dev/null
   test -x "$initrd_tmp/init"
   test -s "$initrd_tmp/initramfs.cpio"
-  cpio -it < "$initrd_tmp/initramfs.cpio" | grep -qx init
-  if readelf -l "$initrd_tmp/init" | grep -q INTERP; then
+  cpio_list="$(cpio -it < "$initrd_tmp/initramfs.cpio")"
+  grep -qx init <<< "$cpio_list"
+  readelf_out="$(readelf -l "$initrd_tmp/init")"
+  if grep -q INTERP <<< "$readelf_out"; then
     echo "initramfs init must be a static ELF" >&2
     exit 1
   fi
-  if strings "$initrd_tmp/init" | grep -q 'SYSTEMD_LOG_TARGET=console'; then
+  init_strings="$(strings "$initrd_tmp/init")"
+  if grep -q 'SYSTEMD_LOG_TARGET=console' <<< "$init_strings"; then
     echo "initramfs init must not force SYSTEMD_LOG_TARGET=console" >&2
     exit 1
   fi
-  if ! strings "$initrd_tmp/init" | grep -qx -- '--show-status=yes'; then
+  if ! grep -qx -- '--show-status=yes' <<< "$init_strings"; then
     echo "initramfs init must keep console boot status (--show-status=yes)" >&2
     exit 1
   fi
   for data in 'mode=0755' 'mode=1777'; do
-    if ! strings "$initrd_tmp/init" | grep -qx "$data"; then
+    if ! grep -qx "$data" <<< "$init_strings"; then
       echo "initramfs init is missing tmpfs mount data $data" >&2
       exit 1
     fi
@@ -89,13 +96,29 @@ else
   echo "makepkg not found; skipped --printsrcinfo" >&2
 fi
 
+echo "== shellcheck =="
+if command -v shellcheck >/dev/null 2>&1; then
+  shellcheck -S warning -x \
+    installer/install.sh installer/validate.sh installer/xpm_conf.sh \
+    installer/desktop.sh installer/network.sh installer/configurator.sh \
+    installer/autoinstall.sh installer/xinstall installer/guard.sh installer/ui.sh \
+    scripts/bin/x scripts/bin/x-*.sh scripts/install/*.sh \
+    scripts/install/helpers/*.sh tools/build-packages.sh tests/*.sh \
+    scripts/tools/hyprland-install.sh \
+    scripts/config/equisdots/dots/scripts/install-xwww.sh \
+    scripts/config/equisdots/hyprland/scripts/volume_listener.sh \
+    kavrion-kernel-sync initramfs/build.sh sb-sign.sh iso/build-iso.sh
+else
+  echo "shellcheck not found; skipped shellcheck" >&2
+fi
+
 echo "== kernel layout guards =="
 if grep -q '/usr/lib/modules' PKGBUILD; then
   echo "PKGBUILD must not install under /usr/lib/modules" >&2
   exit 1
 fi
-if grep -Ev '^[[:space:]]*#' PKGBUILD kavrion-kernel.install kavrion-kernel-sync \
-  | grep -Eq '\b(mkinitcpio|depmod)\b'; then
+kernel_sources="$(grep -Ev '^[[:space:]]*#' PKGBUILD kavrion-kernel.install kavrion-kernel-sync)"
+if grep -Eq '\b(mkinitcpio|depmod)\b' <<< "$kernel_sources"; then
   echo "kernel package must not call mkinitcpio/depmod" >&2
   exit 1
 fi

@@ -13,15 +13,37 @@ if [[ -r /etc/os-release ]]; then
     . /etc/os-release
     echo "distro: ${PRETTY_NAME:-${NAME:-unknown}} ${VERSION_ID:-}"
 fi
+if [[ -r /etc/kavrion/profile ]]; then
+    echo "profile: $(head -1 /etc/kavrion/profile)"
+fi
 current="$(xkernel_kavrion_current_dir 2>/dev/null || true)"
 if [[ -n "$current" ]]; then
     version="$(xkernel_kavrion_version "$current")"
-    echo "kernel: $(xkernel_kavrion_pkgbase "$current") $version"
+    pkgbase="$(xkernel_kavrion_pkgbase "$current")"
+    kbi="$(xkernel_kbi_path "$version")"
+    echo "kernel: $pkgbase $version"
     echo "kernel-dir: $current"
-    if [[ -f "$(xkernel_kbi_path "$version")" ]]; then
-        echo "kbi: $(xkernel_kbi_path "$version")"
+    if xkernel_kbi_valid "$kbi"; then
+        echo "kbi: $kbi"
+        echo "kbi-state: valid"
+    elif [[ -f "$kbi" ]]; then
+        echo "kbi: $kbi"
+        echo "kbi-state: invalid"
     else
         echo "kbi: missing"
+        echo "kbi-state: missing"
+    fi
+    esp="$(xkernel_esp_dir)"
+    default_entry="$(xkernel_loader_default "$esp")"
+    entry="$esp/loader/entries/kavrion.conf"
+    if [[ -f "$entry" ]]; then
+        echo "boot-entry: default=${default_entry:-none} efi=$(xkernel_entry_efi "$entry")"
+    else
+        echo "boot-entry: default=${default_entry:-none} efi=missing"
+    fi
+    pending="$(xkernel_stage_pending_file)"
+    if [[ -f "$pending" ]]; then
+        echo "boot-stage: staged pending ($(sed -n 's/^kbi=//p' "$pending" | head -1))"
     fi
 else
     echo "kernel: kavrion-kernel not installed"

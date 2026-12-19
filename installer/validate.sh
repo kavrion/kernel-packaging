@@ -34,6 +34,9 @@ validate_target() {
     local tmp
     tmp="$(mktemp -d)"
     local packages_file="$tmp/packages"
+    unit_state() {
+        "${chroot_cmd[@]}" systemctl is-enabled "$1" 2>/dev/null | head -1 || true
+    }
 
     validate_ok "starting post-install validation"
 
@@ -64,44 +67,26 @@ validate_target() {
 
     local required=(filesystem bash base archlinux-keyring kavrion-kernel-policy
         kavrion-kernel kavrion-scripts xpm xpkg xpm-aur)
-    local f p tok line
-    for f in "$INSTALLER_DIR/packages/core.x86_64"; do
-        [[ -f "$f" ]] || { validate_fail "missing package list $f"; continue; }
-        while IFS= read -r line; do
-            line="${line%%#*}"
-            for tok in $line; do required+=("$tok"); done
-        done < "$f"
-    done
+    local p
+    local -a list_files=("$INSTALLER_DIR/packages/core.x86_64")
     if [[ "$PROFILE" == "full" ]]; then
-        f="$INSTALLER_DIR/packages/full.x86_64"
-        [[ -f "$f" ]] || validate_fail "missing package list $f"
-        if [[ -f "$f" ]]; then
-            while IFS= read -r line; do
-                line="${line%%#*}"
-                for tok in $line; do required+=("$tok"); done
-            done < "$f"
-        fi
+        list_files+=("$INSTALLER_DIR/packages/full.x86_64")
     fi
     if [[ "$DESKTOP" != "none" ]]; then
-        f="$INSTALLER_DIR/packages/desktop-$DESKTOP.x86_64"
-        [[ -f "$f" ]] || validate_fail "missing package list $f"
-        if [[ -f "$f" ]]; then
-            while IFS= read -r line; do
-                line="${line%%#*}"
-                for tok in $line; do required+=("$tok"); done
-            done < "$f"
-        fi
+        list_files+=("$INSTALLER_DIR/packages/desktop-$DESKTOP.x86_64")
     fi
     if [[ "$VIRT" == "yes" ]]; then
-        f="$INSTALLER_DIR/packages/virtualization.x86_64"
-        [[ -f "$f" ]] || validate_fail "missing package list $f"
-        if [[ -f "$f" ]]; then
-            while IFS= read -r line; do
-                line="${line%%#*}"
-                for tok in $line; do required+=("$tok"); done
-            done < "$f"
-        fi
+        list_files+=("$INSTALLER_DIR/packages/virtualization.x86_64")
     fi
+    local f aur_list
+    for f in "${list_files[@]}"; do
+        [[ -f "$f" ]] || { validate_fail "missing package list $f"; continue; }
+        mapfile -t -O "${#required[@]}" required < <(kavrion_read_package_list "$f")
+        aur_list="${f%.x86_64}.aur"
+        if [[ -f "$aur_list" ]]; then
+            mapfile -t -O "${#required[@]}" required < <(kavrion_read_package_list "$aur_list")
+        fi
+    done
     mapfile -t required < <(printf '%s\n' "${required[@]}" | awk 'NF && !seen[$0]++')
     local missing=()
     for p in "${required[@]}"; do
@@ -138,7 +123,17 @@ validate_target() {
         validate_fail "xpm-aur executable reports version (got '${aur_version:-none}')"
     fi
     case "$DESKTOP" in
-        sway) validate_run "sway installed" "${chroot_cmd[@]}" test -x /usr/bin/sway ;;
+        sway)
+            validate_run "sway installed" "${chroot_cmd[@]}" test -x /usr/bin/sway
+            validate_run "sway session entry present" test -s "$mnt/usr/share/wayland-sessions/sway.desktop"
+            validate_run "sway session entry launches sway" \
+                grep -Eq '^Exec=.*/sway$' "$mnt/usr/share/wayland-sessions/sway.desktop"
+            validate_run "sddm wayland config present" \
+                grep -q '^DisplayServer=wayland$' "$mnt/etc/sddm.conf.d/10-kavrion-wayland.conf"
+            validate_run "sddm wayland compositor configured" \
+                grep -Eq '^CompositorCommand=.+' "$mnt/etc/sddm.conf.d/10-kavrion-wayland.conf"
+            validate_run "sddm enabled for sway" test "$(unit_state sddm.service)" = enabled
+            ;;
         hyprland)
             local hypr_home="$mnt/home/$USER/.config/hypr"
             validate_run "hyprland installed" "${chroot_cmd[@]}" test -x /usr/bin/Hyprland
@@ -149,6 +144,11 @@ validate_target() {
                 test -s "$mnt/usr/share/wayland-sessions/hyprland.desktop"
             validate_run "hyprland session entry uses start-hyprland" \
                 grep -Eq '^Exec=.*start-hyprland' "$mnt/usr/share/wayland-sessions/hyprland.desktop"
+            validate_run "sddm wayland config present" \
+                grep -q '^DisplayServer=wayland$' "$mnt/etc/sddm.conf.d/10-kavrion-wayland.conf"
+            validate_run "sddm wayland compositor configured" \
+                grep -Eq '^CompositorCommand=.+' "$mnt/etc/sddm.conf.d/10-kavrion-wayland.conf"
+            validate_run "sddm enabled for hyprland" test "$(unit_state sddm.service)" = enabled
             validate_run "hyprland-session target installed" \
                 test -s "$mnt/usr/lib/systemd/user/hyprland-session.target"
             validate_run "hyprland config deployed" \
@@ -204,8 +204,31 @@ validate_target() {
             validate_run "dbus user units installed" bash -c \
                 "test -e '$mnt/usr/lib/systemd/user/dbus.socket' && test -e '$mnt/usr/lib/systemd/user/dbus.service'"
             ;;
-        niri) validate_run "niri installed" "${chroot_cmd[@]}" test -x /usr/bin/niri ;;
-        kde) validate_run "KDE Plasma installed" "${chroot_cmd[@]}" test -x /usr/bin/plasmashell ;;
+        niri)
+            validate_run "niri installed" "${chroot_cmd[@]}" test -x /usr/bin/niri
+            validate_run "niri session entry present" test -s "$mnt/usr/share/wayland-sessions/niri.desktop"
+            validate_run "sddm wayland config present" \
+                grep -q '^DisplayServer=wayland$' "$mnt/etc/sddm.conf.d/10-kavrion-wayland.conf"
+            validate_run "sddm wayland compositor configured" \
+                grep -Eq '^CompositorCommand=.+' "$mnt/etc/sddm.conf.d/10-kavrion-wayland.conf"
+            validate_run "sddm enabled for niri" test "$(unit_state sddm.service)" = enabled
+            ;;
+        kde)
+            validate_run "KDE Plasma installed" "${chroot_cmd[@]}" test -x /usr/bin/plasmashell
+            validate_run "KDE sddm wayland config present" \
+                grep -q '^DisplayServer=wayland$' "$mnt/etc/sddm.conf.d/10-kavrion-wayland.conf"
+            validate_run "KDE sddm compositor is kwin_wayland" \
+                grep -Eq '^CompositorCommand=kwin_wayland' "$mnt/etc/sddm.conf.d/10-kavrion-wayland.conf"
+            validate_run "KDE plasma wayland session entry present" \
+                test -s "$mnt/usr/share/wayland-sessions/plasma.desktop"
+            validate_run "sddm enabled for KDE" test "$(unit_state sddm.service)" = enabled
+            ;;
+        gnome)
+            validate_run "GNOME shell installed" "${chroot_cmd[@]}" test -x /usr/bin/gnome-shell
+            validate_run "GNOME session entry present" \
+                test -s "$mnt/usr/share/wayland-sessions/gnome.desktop"
+            validate_run "gdm enabled for GNOME" test "$(unit_state gdm.service)" = enabled
+            ;;
     esac
     if [[ "$VIRT" == "yes" ]]; then
         validate_run "QEMU installed" "${chroot_cmd[@]}" test -x /usr/bin/qemu-system-x86_64
@@ -229,6 +252,24 @@ validate_target() {
         test "$(cat "$mnt/etc/kavrion/profile" 2>/dev/null)" = kavrion
     validate_run "kernel policy installed" \
         test -s "$mnt/usr/share/kavrion/kernel-policy/policy.toml"
+    validate_run "target /etc/xpm.conf requires signatures" \
+        grep -Eq '^sig_level = "required"$' "$mnt/etc/xpm.conf"
+    validate_run "target /etc/xpm.conf disables ALPM hooks" \
+        grep -Eq '^alpm_hooks = false$' "$mnt/etc/xpm.conf"
+    validate_run "target /etc/xpm.conf sets scriptlet allowlist" \
+        grep -Eq '^scriptlet_allowlist = \[' "$mnt/etc/xpm.conf"
+    validate_run "target /etc/xpm.conf has Arch keyring path" \
+        grep -Eq '^arch_keyring_dir = "/etc/pacman.d/gnupg"$' "$mnt/etc/xpm.conf"
+    validate_run "target /etc/xpm.conf has no unverified repo" \
+        bash -c "! grep -Eq 'sig_level = \"never\"|database_sig_level = \"never\"|10\\.0\\.2\\.2:1819' '$mnt/etc/xpm.conf'"
+    if [[ "${KAVRION_COPY_REPO:-1}" == "1" ]]; then
+        validate_run "target Kavrion repo is signed" bash -c \
+            "grep -A5 '^name = \"kavrion\"$' '$mnt/etc/xpm.conf' | grep -q '^sig_level = \"required\"$' && grep -A5 '^name = \"kavrion\"$' '$mnt/etc/xpm.conf' | grep -q '^database_sig_level = \"required\"$' && test -s '$mnt/var/lib/kavrion/repo/kavrion.db.sig'"
+    fi
+    validate_run "xpm keyring has public keys" bash -c \
+        "compgen -G '$mnt/etc/xpm/gnupg/pubring*' >/dev/null || compgen -G '$mnt/etc/xpm/gnupg/trustedkeys*' >/dev/null"
+    validate_run "Arch pacman keyring has public keys" bash -c \
+        "compgen -G '$mnt/etc/pacman.d/gnupg/pubring*' >/dev/null || compgen -G '$mnt/etc/pacman.d/gnupg/trustedkeys*' >/dev/null"
     validate_run "x info succeeds" "${chroot_cmd[@]}" /usr/bin/x info
     if "${chroot_cmd[@]}" /usr/bin/x kernel list 2>/dev/null | grep -q '(KBI:'; then
         validate_ok "x kernel list reports the KBI"
@@ -250,6 +291,18 @@ validate_target() {
         test "$(cat "$mnt/etc/locale.conf" 2>/dev/null)" = "LANG=$LOCALE"
     validate_run "/etc/vconsole.conf matches configuration" \
         test "$(cat "$mnt/etc/vconsole.conf" 2>/dev/null)" = "KEYMAP=$KEYMAP"
+    local xkb_layout="" xkb_variant=""
+    case "$KEYMAP" in
+        uk) xkb_layout="gb" ;;
+        br-abnt2) xkb_layout="br"; xkb_variant="abnt2" ;;
+        *) xkb_layout="${KEYMAP//-/_}" ;;
+    esac
+    validate_run "XKB keyboard configuration matches KEYMAP" bash -c \
+        "grep -q 'Option \"XkbLayout\" \"$xkb_layout\"' '$mnt/etc/X11/xorg.conf.d/00-keyboard.conf' && grep -q 'Option \"XkbVariant\" \"$xkb_variant\"' '$mnt/etc/X11/xorg.conf.d/00-keyboard.conf'"
+    if [[ "$DESKTOP" != "none" || "$PROFILE" == "full" ]]; then
+        validate_run "GSettings schemas compiled for the desktop" \
+            test -s "$mnt/usr/share/glib-2.0/schemas/gschemas.compiled"
+    fi
     validate_run "timezone target exists" test -e "$mnt/usr/share/zoneinfo/$TIMEZONE"
     validate_run "/etc/localtime points at configured zone" bash -c \
         "test \"\$(readlink '$mnt/etc/localtime')\" = '/usr/share/zoneinfo/$TIMEZONE'"
@@ -271,8 +324,10 @@ validate_target() {
     validate_run "/var/.updated marks update-done complete" bash -c \
         "test -e '$mnt/var/.updated' && ! test '$mnt/var/.updated' -ot '$mnt/usr'"
     validate_run "hwdb.bin present" test -s "$mnt/etc/udev/hwdb.bin"
-    validate_run "systemd version branded 262.2-1-kavr" \
-        grep -aq '262.2-1-kavr' "$mnt/usr/lib/systemd/systemd"
+    validate_run "systemd version branded -kavr" bash -c \
+        "grep -aoE '[0-9]+(\\.[0-9]+)+-[0-9]+-kavr' '$mnt/usr/lib/systemd/systemd' | grep -q -- '-kavr'"
+    validate_run "systemd package version no longer uses -arch suffix" bash -c \
+        "! grep -aoE '[0-9]+(\\.[0-9]+)+-[0-9]+-arch' '$mnt/usr/lib/systemd/systemd' | grep -q -- '-arch'"
     validate_run "systemd machine type text applied" \
         grep -aq 'Detected machine type' "$mnt/usr/lib/systemd/systemd"
 
@@ -300,6 +355,35 @@ validate_target() {
         validate_ok "user shell matches: $shell"
     else
         validate_fail "user shell mismatch (got '${shell:-none}', expected $TARGET_SHELL)"
+    fi
+    if [[ -n "$home" ]]; then
+        validate_run "user environment.d locale/keyboard seeded" bash -c \
+            "test -s '$mnt$home/.config/environment.d/10-kavrion-locale.conf' && grep -q '^LANG=$LOCALE\$' '$mnt$home/.config/environment.d/10-kavrion-locale.conf'"
+        case "$DESKTOP" in
+            hyprland)
+                validate_run "hyprland user-keyboard override seeded" bash -c \
+                    "grep -q 'kb_layout = \"$xkb_layout\"' '$mnt$home/.config/hypr/config/user-keyboard.lua' && grep -q 'kb_variant = \"$xkb_variant\"' '$mnt$home/.config/hypr/config/user-keyboard.lua'"
+                validate_run "hyprland settings no longer hardcodes es layout" bash -c \
+                    "! grep -Eq 'kb_layout[[:space:]]*=[[:space:]]*\"]es\"' '$mnt$home/.config/hypr/settings.lua'"
+                validate_run "davinci wrapper installed" test -x "$mnt$home/.local/bin/davinci"
+                validate_run "davinci kernel staged and wrapper target exists" bash -c \
+                    "test -f '$mnt$home/.local/share/equisdots/davinci/davinci.sh' && grep -q 'equisdots/davinci/davinci.sh' '$mnt$home/.local/bin/davinci'"
+                validate_run "davincix compatibility wrapper is valid" bash -c \
+                    "! test -e '$mnt$home/.local/bin/davincix' || grep -q 'davinci.sh' '$mnt$home/.local/bin/davincix'"
+                validate_run "timex plugin deployed in UI and registry" bash -c \
+                    "test -s '$mnt$home/.config/hypr/scripts/quickshell/ui/plugins/timex/plugin.json' && test -s '$mnt$home/.config/hypr/plugins/timex/plugin.json' && test -f '$mnt$home/.config/hypr/plugins/timex/hypr.lua'"
+                validate_run "volume listener does not call masked swayosd" bash -c \
+                    "! grep -q 'swayosd-client' '$mnt$home/.config/hypr/scripts/volume_listener.sh'"
+                ;;
+            sway)
+                validate_run "sway config seeded with keyboard layout" bash -c \
+                    "grep -q 'xkb_layout \"$xkb_layout\"' '$mnt$home/.config/sway/config'"
+                ;;
+            niri)
+                validate_run "niri config seeded with keyboard layout" bash -c \
+                    "grep -q 'layout \"$xkb_layout\"' '$mnt$home/.config/niri/config.kdl'"
+                ;;
+        esac
     fi
     shadow_hash="$("${chroot_cmd[@]}" getent shadow "$USER" 2>/dev/null | cut -d: -f2 || true)"
     if [[ -n "$shadow_hash" && "$shadow_hash" != '!'* && "$shadow_hash" != '*'* ]]; then
@@ -342,9 +426,6 @@ validate_target() {
     fi
 
     # Services.
-    unit_state() {
-        "${chroot_cmd[@]}" systemctl is-enabled "$1" 2>/dev/null | head -1 || true
-    }
     validate_run "getty@tty1 enabled" test "$(unit_state getty@tty1.service)" = enabled
     if [[ "$(unit_state serial-getty@ttyS0.service)" != "enabled" ]]; then
         validate_ok "serial-getty@ttyS0 disabled"
@@ -413,7 +494,7 @@ validate_target() {
     fi
 
     # Bootloader, KBI and initramfs fallback.
-    local kbi="" entry="$mnt/boot/loader/entries/kavrion.conf"
+    local entry="$mnt/boot/loader/entries/kavrion.conf"
     local bootx64="$mnt/boot/EFI/BOOT/BOOTX64.EFI"
     local sb="$mnt/boot/EFI/systemd/systemd-bootx64.efi"
     for f in "$bootx64" "$sb"; do
@@ -434,7 +515,6 @@ validate_target() {
         options="$(sed -n 's/^options[[:space:]]*//p' "$entry" | head -1)"
         if [[ -n "$efi_path" && -s "$mnt/boot$efi_path" ]]; then
             validate_ok "boot entry references existing KBI: $efi_path"
-            kbi="$mnt/boot$efi_path"
         else
             validate_fail "boot entry efi path is missing: ${efi_path:-none}"
         fi

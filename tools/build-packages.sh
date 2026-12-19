@@ -8,6 +8,10 @@
 #   KAVRION_WORKSPACE   workspace root (default: two levels above this repo)
 #   XPKG_BIN / XPM_BIN  prebuilt binaries (built from repos/ if missing)
 #   KAVRION_SKIP_BUILD  set to 1 to reuse existing kernel/initramfs/tools
+#   KAVRION_REPO_SIGN_KEY  OpenPGP secret key file to sign the repo (production)
+#   KAVRION_REPO_PUBLIC_KEY  public certificate copied as repo/kavrion.pub
+#   KAVRION_REQUIRE_SIGNED_REPO=1  fail when no signing key is configured
+#   CARGO_TARGET_DIR    cargo target directory (default <workspace>/target)
 #
 # Output layout:
 #   OUT_DIR/packages/*.xp
@@ -35,13 +39,26 @@ packages_dir="$out/packages"
 repo_dir="$out/repo"
 mkdir -p "$build_dir" "$packages_dir" "$repo_dir"
 
+repo_sign_key="${KAVRION_REPO_SIGN_KEY:-${XPKG_SIGN_KEY:-}}"
+sign_enabled=false
+if [[ -n "$repo_sign_key" ]]; then
+    [[ -f "$repo_sign_key" ]] || { echo "build-packages: signing key not found: $repo_sign_key" >&2; exit 1; }
+    repo_sign_key="$(cd "$(dirname "$repo_sign_key")" && pwd)/$(basename "$repo_sign_key")"
+    sign_enabled=true
+elif [[ "${KAVRION_REQUIRE_SIGNED_REPO:-0}" == "1" ]]; then
+    echo "build-packages: KAVRION_REQUIRE_SIGNED_REPO=1 but KAVRION_REPO_SIGN_KEY is not set" >&2
+    exit 1
+else
+    echo "build-packages: warning: KAVRION_REPO_SIGN_KEY is not set; producing an UNSIGNED repo (the installer requires signatures)" >&2
+fi
+
 xpkg_config="$build_dir/xpkg.conf"
 cat > "$xpkg_config" <<EOF
 [options]
 builddir = "$build_dir/xpkg-build"
 outdir = "$packages_dir"
-sign = false
-sign_key = ""
+sign = $sign_enabled
+sign_key = "$repo_sign_key"
 strip_binaries = false
 compress = "zstd"
 compress_level = 3
@@ -58,12 +75,26 @@ enabled = true
 strict = false
 EOF
 
+if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then
+    if [[ "$CARGO_TARGET_DIR" == /* ]]; then
+        target_dir="$CARGO_TARGET_DIR"
+    else
+        mkdir -p "$workspace/$CARGO_TARGET_DIR"
+        target_dir="$(cd "$workspace/$CARGO_TARGET_DIR" && pwd)"
+    fi
+else
+    target_dir="$workspace/target"
+fi
+# Make the target dir visible to cargo/repo-cargo child processes.
+export CARGO_TARGET_DIR="$target_dir"
+
 find_xpkg() {
     if [[ -n "${XPKG_BIN:-}" && -x "${XPKG_BIN}" ]]; then
         printf '%s\n' "$XPKG_BIN"; return 0
     fi
     local candidate
     for candidate in \
+        "$target_dir/release/xpkg" \
         "$workspace/repos/xpkg/target/release/xpkg" \
         "$workspace/repos/xpkg/target/debug/xpkg"; do
         if [[ -x "$candidate" ]]; then
@@ -72,8 +103,9 @@ find_xpkg() {
     done
     if [[ -x "$workspace/scripts/repo-cargo.sh" && -d "$workspace/repos/xpkg" ]]; then
         "$workspace/scripts/repo-cargo.sh" xpkg build --release --offline >/dev/null
-        candidate="$workspace/repos/xpkg/target/release/xpkg"
-        [[ -x "$candidate" ]] && { printf '%s\n' "$candidate"; return 0; }
+        for candidate in "$target_dir/release/xpkg" "$workspace/repos/xpkg/target/release/xpkg"; do
+            [[ -x "$candidate" ]] && { printf '%s\n' "$candidate"; return 0; }
+        done
     fi
     return 1
 }
@@ -84,6 +116,7 @@ find_xpm() {
     fi
     local candidate
     for candidate in \
+        "$target_dir/release/xpm" \
         "$workspace/repos/xpm/target/release/xpm" \
         "$workspace/repos/xpm/target/debug/xpm"; do
         if [[ -x "$candidate" ]]; then
@@ -92,8 +125,9 @@ find_xpm() {
     done
     if [[ -x "$workspace/scripts/repo-cargo.sh" && -d "$workspace/repos/xpm" ]]; then
         "$workspace/scripts/repo-cargo.sh" xpm build --release --offline >/dev/null
-        candidate="$workspace/repos/xpm/target/release/xpm"
-        [[ -x "$candidate" ]] && { printf '%s\n' "$candidate"; return 0; }
+        for candidate in "$target_dir/release/xpm" "$workspace/repos/xpm/target/release/xpm"; do
+            [[ -x "$candidate" ]] && { printf '%s\n' "$candidate"; return 0; }
+        done
     fi
     return 1
 }
@@ -108,12 +142,19 @@ find_xpm_aur() {
     fi
     local candidate
     for candidate in \
+        "$target_dir/release/xpm-aur" \
         "$workspace/repos/xpm-aur/target/release/xpm-aur" \
         "$workspace/cache/xpm/xpm-aur/bin/xpm-aur"; do
         if [[ -x "$candidate" ]]; then
             printf '%s\n' "$candidate"; return 0
         fi
     done
+    if [[ -x "$workspace/scripts/repo-cargo.sh" && -d "$workspace/repos/xpm-aur" ]]; then
+        "$workspace/scripts/repo-cargo.sh" xpm-aur build --release --offline >/dev/null
+        for candidate in "$target_dir/release/xpm-aur" "$workspace/repos/xpm-aur/target/release/xpm-aur"; do
+            [[ -x "$candidate" ]] && { printf '%s\n' "$candidate"; return 0; }
+        done
+    fi
     candidate="$(command -v xpm-aur 2>/dev/null || true)"
     if [[ -n "$candidate" && -x "$candidate" ]]; then
         printf '%s\n' "$candidate"; return 0
@@ -132,7 +173,7 @@ xpm_aur_bin="$(find_xpm_aur)" || {
 if [[ "${KAVRION_SKIP_BUILD:-0}" != "1" ]]; then
     ( cd "$workspace" && cargo xtask uefi --release --offline )
 fi
-kernel_efi="${KAVRION_KERNEL_EFI:-$workspace/target/x86_64-unknown-uefi/release/kernel-uefi.efi}"
+kernel_efi="${KAVRION_KERNEL_EFI:-$target_dir/x86_64-unknown-uefi/release/kernel-uefi.efi}"
 [[ -f "$kernel_efi" ]] || { echo "build-packages: missing $kernel_efi" >&2; exit 1; }
 
 initrd_build="$build_dir/initramfs"
@@ -370,12 +411,20 @@ if (( ${#missing_extras[@]} > 0 )); then
 fi
 
 # 2. Local Kavrion repository (xpm sync requires kavrion.db + kavrion.files).
-rm -f "$repo_dir"/*.xp "$repo_dir"/kavrion.db* "$repo_dir"/kavrion.files* "$repo_dir"/history.json
+rm -f "$repo_dir"/*.xp "$repo_dir"/*.xp.sig "$repo_dir"/kavrion.db* \
+    "$repo_dir"/kavrion.files* "$repo_dir"/history.json* "$repo_dir"/kavrion.pub
 cp "$packages_dir"/*.xp "$repo_dir/"
+if [[ "$sign_enabled" == "true" ]]; then
+    cp "$packages_dir"/*.xp.sig "$repo_dir/"
+fi
 (
     cd "$repo_dir"
     for package in ./*.xp; do
-        "$xpkg_bin" -c "$xpkg_config" repo-add "$repo_dir/kavrion.db" "$package" >/dev/null
+        if [[ "$sign_enabled" == "true" ]]; then
+            "$xpkg_bin" -c "$xpkg_config" repo-add --sign "$repo_dir/kavrion.db" "$package" >/dev/null
+        else
+            "$xpkg_bin" -c "$xpkg_config" repo-add "$repo_dir/kavrion.db" "$package" >/dev/null
+        fi
     done
 )
 package_count="$(find "$repo_dir" -maxdepth 1 -name '*.xp' | wc -l)"
@@ -384,7 +433,34 @@ if [[ "$package_count" -ne "$expected_count" ]]; then
     echo "build-packages: expected $expected_count packages in $repo_dir, found $package_count" >&2
     exit 1
 fi
-printf 'kavrion repo: %s (%s packages, %s AUR extras)\n' "$repo_dir" "$package_count" "$imported_extras"
+if [[ "$sign_enabled" == "true" ]]; then
+    # Publish the Kavrion repository public key next to the signed databases.
+    if [[ -n "${KAVRION_REPO_PUBLIC_KEY:-}" ]]; then
+        [[ -s "$KAVRION_REPO_PUBLIC_KEY" ]] || { echo "build-packages: KAVRION_REPO_PUBLIC_KEY is missing: $KAVRION_REPO_PUBLIC_KEY" >&2; exit 1; }
+        cp -f "$KAVRION_REPO_PUBLIC_KEY" "$repo_dir/kavrion.pub"
+    elif command -v gpg >/dev/null 2>&1; then
+        gpg_home="$(mktemp -d)"
+        chmod 700 "$gpg_home"
+        if gpg --batch --no-tty --homedir "$gpg_home" --import "$repo_sign_key" >/dev/null 2>&1 && \
+           gpg --batch --no-tty --homedir "$gpg_home" --export --armor > "$repo_dir/kavrion.pub" 2>/dev/null && \
+           [[ -s "$repo_dir/kavrion.pub" ]]; then
+            :
+        else
+            rm -f "$repo_dir/kavrion.pub"
+            echo "build-packages: could not derive the public key from $repo_sign_key; set KAVRION_REPO_PUBLIC_KEY" >&2
+        fi
+        rm -rf "$gpg_home"
+    fi
+    [[ -s "$repo_dir/kavrion.pub" ]] || { echo "build-packages: signed repo has no public key (kavrion.pub)" >&2; exit 1; }
+    [[ -s "$repo_dir/kavrion.db.sig" ]] || { echo "build-packages: kavrion.db.sig was not produced" >&2; exit 1; }
+    [[ -s "$repo_dir/kavrion.files.sig" ]] || { echo "build-packages: kavrion.files.sig was not produced" >&2; exit 1; }
+    for package in "$repo_dir"/*.xp; do
+        [[ -s "$package.sig" ]] || { echo "build-packages: missing signature for ${package##*/}" >&2; exit 1; }
+    done
+fi
+printf 'kavrion repo: %s (%s packages, %s AUR extras, %s)\n' \
+    "$repo_dir" "$package_count" "$imported_extras" \
+    "$([[ "$sign_enabled" == "true" ]] && printf 'signed' || printf 'UNSIGNED')"
 printf 'kernel: %s\n' "$packages_dir/kavrion-kernel-${pkgver}-${pkgrel}-x86_64.xp"
 printf 'xpm-aur: %s\n' "$packages_dir/xpm-aur-${xpm_aur_version}-${xpm_aur_release}-x86_64.xp"
 if (( imported_extras > 0 )); then
