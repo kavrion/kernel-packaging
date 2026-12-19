@@ -222,6 +222,153 @@ build_tool_package xpm-aur "$xpm_aur_bin" "$xpm_aur_version" \
     "https://github.com/equislinux/xpm-aur" \
     '"base-devel: build AUR packages", "pacman: makepkg for AUR source builds"'
 
+# Desktop extras that only exist in the AUR. They cannot be fetched during an
+# offline install, so they are imported into the local Kavrion repository from
+# prebuilt Arch packages (xpm-aur cache) as native .xp archives. The payload of
+# desktop-hyprland.x86_64 references them by name.
+AUR_EXTRAS=(
+    quickshell-git
+    swayosd-git
+    bibata-cursor-theme
+    mpvpaper
+    networkmanager-dmenu-git
+)
+
+find_aur_prebuilt() {
+    local name="$1" dir candidate
+    local -a dirs=()
+    [[ -n "${KAVRION_AUR_PREBUILT_DIR:-}" ]] && dirs+=("$KAVRION_AUR_PREBUILT_DIR")
+    dirs+=(
+        "$workspace/cache/aur-packages"
+        "${XDG_CACHE_HOME:-$HOME/.cache}/xpm-aur/packages"
+        "/var/cache/pacman/pkg"
+    )
+    for dir in "${dirs[@]}"; do
+        [[ -d "$dir" ]] || continue
+        candidate="$(find "$dir" -maxdepth 2 -type f \
+            -name "${name}-*.pkg.tar.*" ! -name '*-debug-*' 2>/dev/null | sort | head -1 || true)"
+        if [[ -n "$candidate" ]]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Convert a prebuilt Arch package (.pkg.tar.*) into a native .xp package so
+# xpm can install it from the local Kavrion repository without building AUR
+# sources on the target. The .PKGINFO metadata (deps, provides, conflicts) is
+# preserved in the generated XBUILD recipe.
+import_arch_package() {
+    local name="$1" archive recipe
+    archive="$(find_aur_prebuilt "$name")" || return 1
+    command -v python3 >/dev/null 2>&1 || {
+        echo "build-packages: python3 is required to import $name ($archive)" >&2
+        return 1
+    }
+    command -v bsdtar >/dev/null 2>&1 || {
+        echo "build-packages: bsdtar is required to import $name ($archive)" >&2
+        return 1
+    }
+    recipe="$build_dir/recipe-aur-$name"
+    rm -rf "$recipe"
+    mkdir -p "$recipe"
+    cp "$archive" "$recipe/pkg.tar.zst"
+    bsdtar -xOf "$archive" .PKGINFO > "$recipe/PKGINFO" 2>/dev/null || {
+        echo "build-packages: $archive has no .PKGINFO" >&2
+        return 1
+    }
+    python3 - "$name" "$recipe/PKGINFO" > "$recipe/XBUILD" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+name, pkginfo = sys.argv[1], sys.argv[2]
+fields = {}
+for raw in Path(pkginfo).read_text(encoding="utf-8").splitlines():
+    line = raw.strip()
+    if not line or line.startswith("#") or " = " not in line:
+        continue
+    key, value = line.split(" = ", 1)
+    fields.setdefault(key, []).append(value)
+
+def first(key, default=""):
+    values = fields.get(key)
+    return values[0] if values else default
+
+def quoted(values):
+    return "[" + ", ".join(json.dumps(value, ensure_ascii=False) for value in values) + "]"
+
+pkgname = first("pkgname")
+if pkgname != name:
+    sys.stderr.write(f"unexpected pkgname '{pkgname}' in {pkginfo} (wanted {name})\n")
+    sys.exit(1)
+pkgver = first("pkgver")
+version, sep, release = pkgver.rpartition("-")
+if not sep or not release.isdigit():
+    version, release = pkgver, "1"
+
+lines = [
+    "[package]",
+    f"name = {json.dumps(name)}",
+    f"version = {json.dumps(version)}",
+    f"release = {int(release)}",
+    f"description = {json.dumps(first('pkgdesc', name))}",
+]
+if first("url"):
+    lines.append(f"url = {json.dumps(first('url'))}")
+lines.append(f"license = {quoted(fields.get('license', []))}")
+lines.append(f"arch = {quoted(fields.get('arch', ['x86_64']))}")
+for key, pkg_key in (("provides", "provides"), ("conflict", "conflicts"), ("replaces", "replaces")):
+    if fields.get(key):
+        lines.append(f"{pkg_key} = {quoted(fields[key])}")
+lines += [
+    "",
+    "[dependencies]",
+    f"depends = {quoted(fields.get('depend', []))}",
+    f"optdepends = {quoted(fields.get('optdepend', []))}",
+    "",
+    "[source]",
+    "urls = []",
+    "",
+    "[build]",
+    'package = """',
+    "set -e",
+    'mkdir -p "$pkgdir"',
+    'bsdtar -xf "$startdir/pkg.tar.zst" -C "$pkgdir"',
+    'rm -f "$pkgdir/.PKGINFO" "$pkgdir/.BUILDINFO" "$pkgdir/.MTREE" "$pkgdir/.INSTALL"',
+    '"""',
+]
+print("\n".join(lines))
+PY
+    echo "== xpkg: $name (imported from $(basename "$archive"))"
+    if ! "$xpkg_bin" -c "$xpkg_config" build -f "$recipe/XBUILD" --no-check >/dev/null; then
+        rm -f "$packages_dir/${name}-"*.xp
+        echo "build-packages: failed to import $name from $archive" >&2
+        return 1
+    fi
+}
+
+imported_extras=0
+imported_extra_names=()
+missing_extras=()
+for extra in "${AUR_EXTRAS[@]}"; do
+    if import_arch_package "$extra"; then
+        imported_extras=$((imported_extras + 1))
+        imported_extra_names+=("$extra")
+    else
+        missing_extras+=("$extra")
+    fi
+done
+if (( ${#missing_extras[@]} > 0 )); then
+    echo "build-packages: missing prebuilt AUR packages: ${missing_extras[*]}" >&2
+    echo "build-packages: set KAVRION_AUR_PREBUILT_DIR to a directory with <name>-*.pkg.tar.* (or build them with xpm-aur)" >&2
+    if [[ "${KAVRION_REQUIRE_AUR_EXTRAS:-0}" == "1" ]]; then
+        echo "build-packages: KAVRION_REQUIRE_AUR_EXTRAS=1 and some AUR extras are missing" >&2
+        exit 1
+    fi
+fi
+
 # 2. Local Kavrion repository (xpm sync requires kavrion.db + kavrion.files).
 rm -f "$repo_dir"/*.xp "$repo_dir"/kavrion.db* "$repo_dir"/kavrion.files* "$repo_dir"/history.json
 cp "$packages_dir"/*.xp "$repo_dir/"
@@ -232,10 +379,14 @@ cp "$packages_dir"/*.xp "$repo_dir/"
     done
 )
 package_count="$(find "$repo_dir" -maxdepth 1 -name '*.xp' | wc -l)"
-if [[ "$package_count" -ne 6 ]]; then
-    echo "build-packages: expected 6 packages in $repo_dir, found $package_count" >&2
+expected_count=$((6 + imported_extras))
+if [[ "$package_count" -ne "$expected_count" ]]; then
+    echo "build-packages: expected $expected_count packages in $repo_dir, found $package_count" >&2
     exit 1
 fi
-printf 'kavrion repo: %s (%s packages)\n' "$repo_dir" "$package_count"
+printf 'kavrion repo: %s (%s packages, %s AUR extras)\n' "$repo_dir" "$package_count" "$imported_extras"
 printf 'kernel: %s\n' "$packages_dir/kavrion-kernel-${pkgver}-${pkgrel}-x86_64.xp"
 printf 'xpm-aur: %s\n' "$packages_dir/xpm-aur-${xpm_aur_version}-${xpm_aur_release}-x86_64.xp"
+if (( imported_extras > 0 )); then
+    printf 'aur extras: %s\n' "${imported_extra_names[*]}"
+fi

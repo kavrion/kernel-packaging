@@ -17,8 +17,9 @@ siguiente oleada: [tpm2-diseno.md](tpm2-diseno.md).
   existe (sin pisar el del sistema si falta) y ejecuta systemd con un `argv`
   de 3 entradas y `NULL` final.
 - `x kernel sync` escribe `<ESP>/loader/entries/kavrion.conf` con `efi` +
-  `options` y crea `loader.conf` si falta. El port Kavrion de `scripts/` no
-  incluye `xgen`; las generaciones/rollback quedan como integración futura.
+  `options` y crea o normaliza `loader.conf` con `default kavrion.conf` y
+  `timeout 0` (sin espera de menú). El port Kavrion de `scripts/` no incluye
+  `xgen`; las generaciones/rollback quedan como integración futura.
 - Secure Boot autentica el PE que carga el firmware. Por tanto:
   - firmar el KBI cubre kernel e initramfs embebido en una sola imagen;
   - el `EFI/BOOT/initramfs.cpio` externo **no** está cubierto por la firma del

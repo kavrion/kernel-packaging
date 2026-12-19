@@ -56,6 +56,16 @@ check ".kavrion matches initramfs.cpio" cmp -s "$INITRD" "$TMP/kbi.initrd"
 check "initramfs staged for the UEFI fallback" cmp -s "$INITRD" "$ESP/EFI/BOOT/initramfs.cpio"
 check "boot entry uses the KBI" grep -q '^efi     /EFI/Linux/kavrion-0.1.0.efi$' "$ESP/loader/entries/kavrion.conf"
 check "boot entry keeps the cmdline" grep -q '^options root=UUID=test rw$' "$ESP/loader/entries/kavrion.conf"
+check "loader.conf defaults to kavrion.conf" grep -q '^default kavrion.conf$' "$ESP/loader/loader.conf"
+check "loader.conf has timeout 0" grep -q '^timeout 0$' "$ESP/loader/loader.conf"
+
+# Older Kavrion images wrote timeout 3; a sync must normalize both keys.
+printf 'default arch.conf\ntimeout 3\nconsole-mode max\nauto-entries no\n' > "$ESP/loader/loader.conf"
+bash "$PKG/scripts/bin/x-kernel-sync.sh" > "$TMP/sync-loader.out" 2>&1
+check "sync normalizes an old loader.conf to kavrion.conf + timeout 0" bash -c \
+    "grep -q '^default kavrion.conf$' '$ESP/loader/loader.conf' && grep -q '^timeout 0$' '$ESP/loader/loader.conf'"
+check "sync preserves other loader.conf settings" \
+    grep -q '^auto-entries no$' "$ESP/loader/loader.conf"
 
 HASH="$(sha256sum "$KBI" | cut -d' ' -f1)"
 bash "$PKG/scripts/bin/x-kernel-sync.sh" > "$TMP/sync2.out" 2>&1

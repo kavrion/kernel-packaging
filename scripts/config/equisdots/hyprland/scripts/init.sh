@@ -26,6 +26,21 @@ fi
 # Defaults mirrored from the kernel so the state flag keeps working without it.
 DAVINCI_WALLPAPER_DIR="${DAVINCI_WALLPAPER_DIR:-${WALLPAPER_DIR:-$HOME/.config/hypr/wallpapers}}"
 DAVINCI_STATE_DIR="${DAVINCI_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/quickshell/wallpaper_picker}"
+DAVINCI_CACHE_DIR="${DAVINCI_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/quickshell/wallpaper_picker}"
+DAVINCI_CURRENT_IMG="$DAVINCI_CACHE_DIR/current_wallpaper.png"
+
+# Ensure the lock-screen/glass cache exists even before the first davinci set
+# (the shell reads current_wallpaper.png at startup).
+if [ ! -s "$DAVINCI_CURRENT_IMG" ]; then
+    candidate=$(find "$DAVINCI_WALLPAPER_DIR" -type f \
+        \( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" \) 2>/dev/null \
+        | head -n 1 || true)
+    if [ -n "$candidate" ]; then
+        mkdir -p "$DAVINCI_CACHE_DIR"
+        cp "$candidate" "$DAVINCI_CURRENT_IMG" 2>/dev/null || true
+        chmod 644 "$DAVINCI_CURRENT_IMG" 2>/dev/null || true
+    fi
+fi
 
 # CLI: env override, PATH, then the dots wrapper.
 DAVINCI_CLI="${DAVINCI_CLI:-$(command -v davinci 2>/dev/null || true)}"

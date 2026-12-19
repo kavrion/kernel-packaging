@@ -140,9 +140,69 @@ validate_target() {
     case "$DESKTOP" in
         sway) validate_run "sway installed" "${chroot_cmd[@]}" test -x /usr/bin/sway ;;
         hyprland)
+            local hypr_home="$mnt/home/$USER/.config/hypr"
             validate_run "hyprland installed" "${chroot_cmd[@]}" test -x /usr/bin/Hyprland
-            validate_run "hyprland config deployed" test -f "$mnt/home/$USER/.config/hypr/hyprland.lua"
-            validate_run "hyprland shell deployed" test -f "$mnt/home/$USER/.config/hypr/scripts/quickshell/Shell.qml"
+            validate_run "hyprland session launcher installed" \
+                "${chroot_cmd[@]}" test -x /usr/bin/start-hyprland
+            validate_run "hyprland client installed" "${chroot_cmd[@]}" test -x /usr/bin/hyprctl
+            validate_run "hyprland session entry present" \
+                test -s "$mnt/usr/share/wayland-sessions/hyprland.desktop"
+            validate_run "hyprland session entry uses start-hyprland" \
+                grep -Eq '^Exec=.*start-hyprland' "$mnt/usr/share/wayland-sessions/hyprland.desktop"
+            validate_run "hyprland-session target installed" \
+                test -s "$mnt/usr/lib/systemd/user/hyprland-session.target"
+            validate_run "hyprland config deployed" \
+                test -f "$hypr_home/hyprland.lua"
+            validate_run "hyprland shell deployed" \
+                test -f "$hypr_home/scripts/quickshell/Shell.qml"
+            local qs_home="$hypr_home/scripts/quickshell"
+            validate_run "quickshell plugin SDK deployed" \
+                test -s "$qs_home/core/sdk/qmldir"
+            validate_run "quickshell plugin SDK PluginHost present" \
+                test -s "$qs_home/core/sdk/PluginHost.qml"
+            validate_run "quickshell plugin registry present" \
+                test -s "$qs_home/plugins-registry.json"
+            validate_run "quickshell plugin registry is valid JSON" \
+                "${chroot_cmd[@]}" python3 -c \
+                "import json; d=json.load(open('/home/$USER/.config/hypr/scripts/quickshell/plugins-registry.json')); assert isinstance(d.get('plugins'), list)"
+            validate_run "quickshell software backend fallback configured" \
+                grep -Eq 'QT_QUICK_BACKEND.*software' "$hypr_home/autostart.lua"
+            validate_run "quickshell startup helper deployed" \
+                test -x "$hypr_home/scripts/quickshell-start.sh"
+            validate_run "hyprland software-safe blur default configured" bash -c \
+                "grep -q 'is_software' '$hypr_home/settings.lua' && grep -q 'is_software' '$hypr_home/layers.lua'"
+            validate_run "default wallpaper deployed for the user" \
+                test -s "$mnt/home/$USER/Pictures/Wallpapers/kavrion-default.png"
+            validate_run "default wallpaper cache present" \
+                test -s "$mnt/home/$USER/.cache/quickshell/wallpaper_picker/current_wallpaper.png"
+            validate_run "hyprland enables XWayland" bash -c \
+                "sed -n '/xwayland[[:space:]]*=/,/}/p' '$hypr_home/settings.lua' | grep -Eq 'enabled[[:space:]]*=[[:space:]]*true'"
+            validate_run "Xwayland binary installed" \
+                "${chroot_cmd[@]}" test -x /usr/bin/Xwayland
+            validate_run "X11 socket tmpfiles rule present" \
+                grep -q '/tmp/.X11-unix' "$mnt/usr/lib/tmpfiles.d/x11.conf"
+            validate_run "quickshell installed" \
+                "${chroot_cmd[@]}" test -x /usr/bin/quickshell
+            validate_run "quickshell qs entry present" \
+                "${chroot_cmd[@]}" test -x /usr/bin/qs
+            validate_run "swayosd server installed" \
+                "${chroot_cmd[@]}" test -x /usr/bin/swayosd-server
+            validate_run "swayosd client installed" \
+                "${chroot_cmd[@]}" test -x /usr/bin/swayosd-client
+            validate_run "Bibata cursor theme installed" \
+                test -s "$mnt/usr/share/icons/Bibata-Modern-Classic/cursor.theme"
+            validate_run "mpvpaper installed" \
+                "${chroot_cmd[@]}" test -x /usr/bin/mpvpaper
+            validate_run "networkmanager-dmenu installed" \
+                "${chroot_cmd[@]}" test -x /usr/bin/networkmanager_dmenu
+            validate_run "hyprland portal config installed" \
+                grep -Eq 'default=.*hyprland' "$mnt/usr/share/xdg-desktop-portal/hyprland-portals.conf"
+            validate_run "xdg-desktop-portal user unit installed" \
+                test -s "$mnt/usr/lib/systemd/user/xdg-desktop-portal.service"
+            validate_run "xdg-desktop-portal-hyprland user unit installed" \
+                test -s "$mnt/usr/lib/systemd/user/xdg-desktop-portal-hyprland.service"
+            validate_run "dbus user units installed" bash -c \
+                "test -e '$mnt/usr/lib/systemd/user/dbus.socket' && test -e '$mnt/usr/lib/systemd/user/dbus.service'"
             ;;
         niri) validate_run "niri installed" "${chroot_cmd[@]}" test -x /usr/bin/niri ;;
         kde) validate_run "KDE Plasma installed" "${chroot_cmd[@]}" test -x /usr/bin/plasmashell ;;
@@ -206,6 +266,10 @@ validate_target() {
         test "$(cat "$mnt/etc/kernel/cmdline" 2>/dev/null)" = "$CMDLINE"
     validate_run "10-arch generator removed" \
         test ! -e "$mnt/usr/lib/systemd/system-environment-generators/10-arch"
+    validate_run "/etc/.updated marks update-done complete" bash -c \
+        "test -e '$mnt/etc/.updated' && ! test '$mnt/etc/.updated' -ot '$mnt/usr'"
+    validate_run "/var/.updated marks update-done complete" bash -c \
+        "test -e '$mnt/var/.updated' && ! test '$mnt/var/.updated' -ot '$mnt/usr'"
     validate_run "hwdb.bin present" test -s "$mnt/etc/udev/hwdb.bin"
     validate_run "systemd version branded 262.2-1-kavr" \
         grep -aq '262.2-1-kavr' "$mnt/usr/lib/systemd/systemd"
@@ -305,11 +369,21 @@ validate_target() {
         "grep -q '^z /dev/dri/card0 0660 root video' '$mnt/etc/tmpfiles.d/50-kavrion-drm.conf' && grep -q '^z /dev/dri/renderD128 0660 root render' '$mnt/etc/tmpfiles.d/50-kavrion-drm.conf'"
     validate_run "input udev rule present" bash -c \
         "test -f '$mnt/etc/udev/rules.d/70-kavrion-input.rules' && grep -q 'SUBSYSTEM==\"input\"' '$mnt/etc/udev/rules.d/70-kavrion-input.rules'"
-    if [[ "$PROFILE" == "full" ]]; then
+    if [[ "$PROFILE" == "full" || "$DESKTOP" != "none" ]]; then
         for u in pipewire.service pipewire-pulse.service wireplumber.service; do
             validate_run "user unit enabled: $u" \
                 "${chroot_cmd[@]}" systemctl --global is-enabled "$u"
         done
+    fi
+    if [[ "$DESKTOP" == "hyprland" ]]; then
+        # Masked is the expected state; also accept the /dev/null mask symlink
+        # directly (running-system systemctl may report the cached state).
+        if [[ "$(unit_state swayosd-libinput-backend.service)" == "masked" ]] || \
+           [[ "$(readlink "$mnt/etc/systemd/system/swayosd-libinput-backend.service" 2>/dev/null || true)" == "/dev/null" ]]; then
+            validate_ok "swayosd input backend masked"
+        else
+            validate_fail "swayosd input backend masked"
+        fi
     fi
     if [[ "$DESKTOP" == "kde" ]]; then
         validate_run "sddm enabled" test "$(unit_state sddm.service)" = enabled
@@ -351,6 +425,8 @@ validate_target() {
     done
     validate_run "loader.conf defaults to kavrion.conf" \
         grep -Eq '^default[[:space:]]+kavrion\.conf$' "$mnt/boot/loader/loader.conf"
+    validate_run "loader.conf timeout is 0" \
+        grep -Eq '^timeout[[:space:]]+0$' "$mnt/boot/loader/loader.conf"
     if [[ -f "$entry" ]]; then
         validate_ok "KBI boot entry present"
         local efi_path options

@@ -84,6 +84,20 @@ for f in core full desktop-sway desktop-hyprland desktop-niri desktop-kde virtua
 done
 check "core list includes NetworkManager" grep -qx 'networkmanager' "$PKG/installer/packages/core.x86_64"
 check "core list includes xpm fallback tools" grep -qx 'iproute2' "$PKG/installer/packages/core.x86_64"
+for extra in quickshell-git swayosd-git bibata-cursor-theme mpvpaper networkmanager-dmenu-git; do
+    check "hyprland desktop list includes AUR extra $extra" \
+        grep -qx "$extra" "$PKG/installer/packages/desktop-hyprland.x86_64"
+done
+check "hyprland desktop list includes XWayland" \
+    grep -qx 'xorg-xwayland' "$PKG/installer/packages/desktop-hyprland.x86_64"
+check "hyprland desktop list includes portals" \
+    grep -qx 'xdg-desktop-portal-hyprland' "$PKG/installer/packages/desktop-hyprland.x86_64"
+check "hyprland desktop list includes kitty shader compiler" \
+    grep -qx 'shader-slang' "$PKG/installer/packages/desktop-hyprland.x86_64"
+check "build-packages imports the AUR desktop extras" bash -c \
+    "grep -Fq 'AUR_EXTRAS=(' '$PKG/tools/build-packages.sh' && grep -Fq 'import_arch_package' '$PKG/tools/build-packages.sh' && grep -Fq 'KAVRION_AUR_PREBUILT_DIR' '$PKG/tools/build-packages.sh'"
+check "build-packages lists all AUR desktop extras" bash -c \
+    "for p in quickshell-git swayosd-git bibata-cursor-theme mpvpaper networkmanager-dmenu-git; do grep -Fq \"\$p\" '$PKG/tools/build-packages.sh' || exit 1; done"
 
 check "installer runs post-install validation" grep -q 'validate_target "\$MNT"' "$PKG/installer/install.sh"
 check "validation failure aborts the installation" \
@@ -120,8 +134,48 @@ check "validation requires the xpm-aur executable" \
     grep -Fq '/usr/bin/xpm-aur' "$PKG/installer/validate.sh"
 check "validation runs xpm-aur --version" \
     grep -Fq '/usr/bin/xpm-aur --version' "$PKG/installer/validate.sh"
+check "installer finalizes update-done state relative to /usr" bash -c \
+    "grep -Fq 'finalize_update_state' '$PKG/installer/install.sh' && grep -Fq 'systemd-update-done' '$PKG/installer/install.sh' && grep -Fq 'arch-chroot \"\$MNT\" touch /usr' '$PKG/installer/install.sh'"
+check "installer runs update-done after provisioning and boot install" bash -c \
+    "awk '/^provision_system$/{p=NR} /^install_boot$/{b=NR} /^finalize_update_state$/{f=NR} /^validate_target /{v=NR} END{exit !(p<b && b<f && f<v)}' '$PKG/installer/install.sh'"
+check "validation checks update-done stamps" bash -c \
+    "grep -Fq '/etc/.updated marks update-done complete' '$PKG/installer/validate.sh' && grep -Fq '/var/.updated marks update-done complete' '$PKG/installer/validate.sh'"
 check "validation checks the temporary AUR sudoers drop-in is removed" \
     grep -Fq 'temporary AUR sudoers drop-in removed' "$PKG/installer/validate.sh"
+check "validation checks Hyprland shell and XWayland" bash -c \
+    "grep -Fq 'quickshell installed' '$PKG/installer/validate.sh' && grep -Fq 'Xwayland binary installed' '$PKG/installer/validate.sh' && grep -Fq 'hyprland enables XWayland' '$PKG/installer/validate.sh'"
+check "validation checks Hyprland desktop extras" bash -c \
+    "grep -Fq 'swayosd server installed' '$PKG/installer/validate.sh' && grep -Fq 'Bibata cursor theme installed' '$PKG/installer/validate.sh' && grep -Fq 'mpvpaper installed' '$PKG/installer/validate.sh' && grep -Fq 'networkmanager-dmenu installed' '$PKG/installer/validate.sh'"
+check "validation checks Hyprland portals and session units" bash -c \
+    "grep -Fq 'hyprland portal config installed' '$PKG/installer/validate.sh' && grep -Fq 'hyprland-session target installed' '$PKG/installer/validate.sh' && grep -Fq 'dbus user units installed' '$PKG/installer/validate.sh'"
+check "validation checks swayosd system unit masked for Hyprland" \
+    grep -Fq 'swayosd input backend masked' "$PKG/installer/validate.sh"
+check "installer masks swayosd libinput backend for Hyprland" bash -c \
+    "grep -Fq 'systemctl mask swayosd-libinput-backend.service' '$PKG/installer/install.sh' && ! grep -Fq 'systemctl enable swayosd-libinput-backend.service' '$PKG/installer/install.sh'"
+check "hyprland-install masks swayosd libinput backend" bash -c \
+    "grep -Fq 'systemctl mask swayosd-libinput-backend.service' '$PKG/scripts/tools/hyprland-install.sh' && ! grep -Fq 'systemctl enable swayosd-libinput-backend.service' '$PKG/scripts/tools/hyprland-install.sh'"
+check "hyprland config explicitly enables XWayland" bash -c \
+    "grep -A2 -F 'xwayland = {' '$PKG/scripts/config/equisdots/hyprland/config/hypr/settings.lua' | grep -Fq 'enabled = true'"
+check "vendored quickshell plugin SDK is present" bash -c \
+    "test -s '$PKG/scripts/config/equisdots/shell/core/sdk/qmldir' && test -s '$PKG/scripts/config/equisdots/shell/core/sdk/PluginHost.qml' && test -s '$PKG/scripts/config/equisdots/shell/core/sdk/SettingsStore.qml'"
+check "vendored plugin SDK keeps its Apache-2.0 license" bash -c \
+    "grep -q 'Apache License' '$PKG/scripts/config/equisdots/shell/core/sdk/LICENSE' && grep -q 'Apache-2.0' '$PKG/scripts/config/equisdots/shell/core/sdk/NOTICE'"
+check "quickshell plugin registry snapshot is valid empty JSON" bash -c \
+    "python3 -c \"import json; d=json.load(open('$PKG/scripts/config/equisdots/shell/plugins-registry.json')); assert d['version']==1 and d['plugins']==[]\""
+check "default wallpaper is bundled" \
+    test -s "$PKG/scripts/config/equisdots/hyprland/config/hypr/wallpapers/kavrion-default.png"
+check "hyprland-install seeds plugins registry and wallpaper cache" bash -c \
+    "grep -Fq 'ensure_plugins_registry' '$PKG/scripts/tools/hyprland-install.sh' && grep -Fq 'ensure_default_wallpaper' '$PKG/scripts/tools/hyprland-install.sh' && grep -Fq 'current_wallpaper.png' '$PKG/scripts/tools/hyprland-install.sh'"
+check "quickshell autostart has software backend fallback" \
+    grep -Eq 'QT_QUICK_BACKEND.*software' "$PKG/scripts/config/equisdots/hyprland/config/hypr/autostart.lua"
+check "quickshell startup helper is present and executable" bash -c \
+    "test -x '$PKG/scripts/config/equisdots/hyprland/scripts/quickshell-start.sh' && grep -q 'QT_QUICK_BACKEND.*software' '$PKG/scripts/config/equisdots/hyprland/scripts/quickshell-start.sh' && grep -Fq 'quickshell-start.sh' '$PKG/scripts/config/equisdots/hyprland/config/hypr/autostart.lua'"
+check "software backend disables blur safely" bash -c \
+    "test -s '$PKG/scripts/config/equisdots/hyprland/config/hypr/lib/backend.lua' && grep -q 'is_software' '$PKG/scripts/config/equisdots/hyprland/config/hypr/settings.lua' && grep -q 'is_software' '$PKG/scripts/config/equisdots/hyprland/config/hypr/layers.lua' && grep -q 'disable_logs' '$PKG/scripts/config/equisdots/hyprland/config/hypr/settings.lua'"
+check "validation checks plugin SDK, registry and wallpaper" bash -c \
+    "grep -Fq 'quickshell plugin SDK deployed' '$PKG/installer/validate.sh' && grep -Fq 'quickshell plugin registry present' '$PKG/installer/validate.sh' && grep -Fq 'default wallpaper deployed for the user' '$PKG/installer/validate.sh' && grep -Fq 'quickshell software backend fallback configured' '$PKG/installer/validate.sh'"
+check "x kernel sync writes timeout 0" \
+    grep -Fq 'timeout 0' "$PKG/scripts/bin/x-kernel-sync.sh"
 check "build-packages packages xpm-aur" \
     grep -Fq 'build_tool_package xpm-aur' "$PKG/tools/build-packages.sh"
 check "xpm-aur declares runtime dependencies" bash -c \

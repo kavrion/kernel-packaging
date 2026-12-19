@@ -11,6 +11,8 @@
 -- ║ gins, full-screen overlays) from producing blurred rectangles.            ║
 -- ╚═══════════════════════════════════════════════════════════════════════════╝
 
+local backend = require("lib.backend")
+
 local namespaces = {
     "^qs-master$",              -- popups, menus, bar editor (ui/Main.qml)
     "^quickshell$",             -- the bar (PanelWindow default namespace)
@@ -19,6 +21,11 @@ local namespaces = {
     "^qs-widget-",              -- desktop widgets
 }
 
+-- Software compositing cannot afford backdrop blur (Hyprland/IPC stalls for
+-- >8-15 s under llvmpipe); settings.lua also disables decoration:blur in that
+-- case. Keep the layer rules registered with blur = false so the namespaces
+-- stay explicit, and keep the upstream look on hardware sessions.
+local blur_layers = not backend.is_software()
 for _, ns in ipairs(namespaces) do
-    hl.layer_rule({ match = { namespace = ns }, blur = true, ignore_alpha = 0.15 })
+    hl.layer_rule({ match = { namespace = ns }, blur = blur_layers, ignore_alpha = 0.15 })
 end

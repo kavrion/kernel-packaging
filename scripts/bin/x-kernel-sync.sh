@@ -235,15 +235,17 @@ write_boot_entry() {
     fi
     loader_conf="$esp/loader/loader.conf"
     if [[ ! -f "$loader_conf" ]]; then
-        printf 'default kavrion.conf\ntimeout 3\nconsole-mode max\n' > "$loader_conf"
+        printf 'default kavrion.conf\ntimeout 0\nconsole-mode max\n' > "$loader_conf"
         printf 'x kernel sync: loader.conf written: %s\n' "$loader_conf"
-    elif ! grep -Eq '^default[[:space:]]+kavrion\.conf$' "$loader_conf"; then
+    elif ! grep -Eq '^default[[:space:]]+kavrion\.conf$' "$loader_conf" || \
+         ! grep -Eq '^timeout[[:space:]]+0$' "$loader_conf"; then
         {
             printf 'default kavrion.conf\n'
-            grep -vE '^default([[:space:]]|$)' "$loader_conf" || true
+            printf 'timeout 0\n'
+            grep -vE '^(default|timeout)([[:space:]]|$)' "$loader_conf" || true
         } > "$loader_conf.tmp"
         mv -f "$loader_conf.tmp" "$loader_conf"
-        printf 'x kernel sync: loader.conf default set to kavrion.conf: %s\n' "$loader_conf"
+        printf 'x kernel sync: loader.conf normalized (default kavrion.conf, timeout 0): %s\n' "$loader_conf"
     fi
 }
 

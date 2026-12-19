@@ -33,7 +33,7 @@ hl.on("hyprland.start", function()
     -- the old Main/TopBar/Floating entry points no longer exist. The anchored
     -- qs/quickshell form prevents the pattern from matching this pkill itself
     -- or the launcher wrapper below.
-    hl.exec_cmd("pkill -f '^([^ ]*/)?(qs|quickshell) -p .*quickshell/Shell[.]qml' 2>/dev/null || true")
+    -- Leftover shells are stopped by quickshell-start.sh before exec.
 
     -- Monitor layout verifier/reconciler. The saved layout is applied by
     -- monitors.lua at config load; this script self-gates on settings.json
@@ -55,7 +55,7 @@ hl.on("hyprland.start", function()
     -- Shell.qml loads Main.qml + TopBar.qml + Floating.qml internally
     -- Scoped Qt logging rule: QWaylandTextInputv3 emits harmless focus
     -- diagnostics when the shell panels open/close; keep the log clean.
-    hl.exec_cmd("bash -c 'BIN=\"\"; command -v quickshell >/dev/null 2>&1 && BIN=quickshell || command -v qs >/dev/null 2>&1 && BIN=qs; [ -n \"$BIN\" ] && exec env QT_LOGGING_RULES=qt.qpa.wayland.textinput.warning=false $BIN -p ~/.config/hypr/scripts/quickshell/Shell.qml || true'")
+    hl.exec_cmd("bash -c 'export QT_QUICK_BACKEND=\"${QT_QUICK_BACKEND:-software}\"; exec ~/.config/hypr/scripts/quickshell-start.sh'")
 
     -- Focus daemon
     hl.exec_cmd("python3 ~/.config/hypr/scripts/quickshell/ui/panels/focustime/focus_daemon.py &")

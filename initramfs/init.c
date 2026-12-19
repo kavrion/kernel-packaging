@@ -377,11 +377,13 @@ static void collect_dev_names(char names[MAX_DEVS][MAX_NAME], int *count) {
     syscall1(SYS_close, fd);
 }
 
-static int mount_pseudo(const char *source, const char *target, const char *fstype) {
+static int mount_pseudo(const char *source, const char *target, const char *fstype,
+                        const char *data) {
     char path[MAX_PATH];
     make_path(path, "/mnt", target, sizeof(path));
     syscall2(SYS_mkdir, (long)path, 0755);
-    long rc = syscall5(SYS_mount, (long)source, (long)path, (long)fstype, 0, 0);
+    long rc = syscall5(SYS_mount, (long)source, (long)path, (long)fstype, 0,
+                       (long)data);
     if (rc != 0) {
         write_str("kavrion-init: mount ");
         write_str(target);
@@ -400,7 +402,6 @@ static const char *const ENV[] = {
     "LOGNAME=root",
     "SHELL=/bin/bash",
     "SYSTEMD_COLORS=0",
-    "SYSTEMD_LOG_TARGET=console",
     "SYSTEMD_LOG_LEVEL=info",
     "TERM=dumb",
     0
@@ -517,13 +518,13 @@ __attribute__((section(".text._start"), noreturn)) void _start(void) {
 
     copy_resolv_conf_to_root();
 
-    if (!mount_pseudo("proc", "/proc", "proc")) fail("mount /proc", 1);
-    if (!mount_pseudo("sysfs", "/sys", "sysfs")) fail("mount /sys", 1);
-    if (!mount_pseudo("cgroup2", "/sys/fs/cgroup", "cgroup2")) fail("mount /sys/fs/cgroup", 1);
-    if (!mount_pseudo("devtmpfs", "/dev", "devtmpfs")) fail("mount /dev", 1);
-    if (!mount_pseudo("devpts", "/dev/pts", "devpts")) fail("mount /dev/pts", 1);
-    if (!mount_pseudo("tmpfs", "/dev/shm", "tmpfs")) fail("mount /dev/shm", 1);
-    if (!mount_pseudo("tmpfs", "/run", "tmpfs")) fail("mount /run", 1);
+    if (!mount_pseudo("proc", "/proc", "proc", 0)) fail("mount /proc", 1);
+    if (!mount_pseudo("sysfs", "/sys", "sysfs", 0)) fail("mount /sys", 1);
+    if (!mount_pseudo("cgroup2", "/sys/fs/cgroup", "cgroup2", 0)) fail("mount /sys/fs/cgroup", 1);
+    if (!mount_pseudo("devtmpfs", "/dev", "devtmpfs", 0)) fail("mount /dev", 1);
+    if (!mount_pseudo("devpts", "/dev/pts", "devpts", 0)) fail("mount /dev/pts", 1);
+    if (!mount_pseudo("tmpfs", "/dev/shm", "tmpfs", "mode=1777")) fail("mount /dev/shm", 1);
+    if (!mount_pseudo("tmpfs", "/run", "tmpfs", "mode=0755")) fail("mount /run", 1);
 
     long rc = syscall1(SYS_chroot, (long)"/mnt");
     if (rc != 0) fail("chroot", rc);
@@ -533,7 +534,8 @@ __attribute__((section(".text._start"), noreturn)) void _start(void) {
     argv[0] = init_path;
     argv[2] = 0;
     if (str_eq(init_path, "/usr/lib/systemd/systemd")) {
-        argv[1] = "--log-target=console";
+        /* Keep status on the console while logs go to the default journal target. */
+        argv[1] = "--show-status=yes";
     } else {
         argv[1] = 0;
     }

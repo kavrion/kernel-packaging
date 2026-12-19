@@ -626,6 +626,25 @@ EOF
     else
         log "pipewire user units not installed; skipping global enable"
     fi
+    if [[ "$DESKTOP" == "hyprland" ]]; then
+        # The SwayOSD libinput backend fails in a restart loop on Kavrion
+        # (seat/D-Bus Connection refused); the shell draws its own OSD and
+        # swayosd-server is not autostarted. Mask the system unit so boot has
+        # no failed unit.
+        if arch-chroot "$MNT" test -f /usr/lib/systemd/system/swayosd-libinput-backend.service; then
+            arch-chroot "$MNT" systemctl disable swayosd-libinput-backend.service >/dev/null 2>&1 || true
+            arch-chroot "$MNT" systemctl mask swayosd-libinput-backend.service >/dev/null
+        fi
+        if arch-chroot "$MNT" test -f /usr/lib/systemd/system/bluetooth.service; then
+            arch-chroot "$MNT" systemctl enable bluetooth.service >/dev/null
+        fi
+        arch-chroot "$MNT" test -s /usr/lib/systemd/user/xdg-desktop-portal.service || \
+            die "xdg-desktop-portal user unit is not installed for the Hyprland desktop"
+        arch-chroot "$MNT" test -s /usr/lib/systemd/user/xdg-desktop-portal-hyprland.service || \
+            die "xdg-desktop-portal-hyprland user unit is not installed for the Hyprland desktop"
+        arch-chroot "$MNT" test -s /usr/share/xdg-desktop-portal/hyprland-portals.conf || \
+            die "hyprland portals.conf is not installed for the Hyprland desktop"
+    fi
     if [[ "$DESKTOP" == "kde" ]]; then
         if arch-chroot "$MNT" test -f /usr/lib/systemd/system/plasmalogin.service; then
             arch-chroot "$MNT" systemctl disable plasmalogin.service >/dev/null || true
@@ -796,6 +815,41 @@ provision_system() {
     fi
 }
 
+finalize_update_state() {
+    # Mark /etc and /var as fully updated relative to /usr so systemd's
+    # ConditionNeedsUpdate skips the first-boot ldconfig/sysusers/tmpfiles
+    # units (they rebuild state that the installer already generated).
+    arch-chroot "$MNT" touch /usr || die "could not touch /usr in the target"
+    if arch-chroot "$MNT" test -x /usr/lib/systemd/systemd-update-done; then
+        arch-chroot "$MNT" /usr/lib/systemd/systemd-update-done >/dev/null || \
+            die "systemd-update-done failed"
+    else
+        warn "systemd-update-done is missing; writing .updated stamps directly"
+    fi
+    local stamp usr_ns
+    for stamp in etc/.updated var/.updated; do
+        if ! arch-chroot "$MNT" test -f "/$stamp"; then
+            usr_ns="$(arch-chroot "$MNT" python3 -c \
+                'import os; print(os.stat("/usr").st_mtime_ns)' 2>/dev/null || true)"
+            if [[ -n "$usr_ns" ]]; then
+                printf 'TIMESTAMP_NSEC=%s\n' "$usr_ns" > "$MNT/$stamp"
+            else
+                : > "$MNT/$stamp"
+            fi
+        fi
+        chmod 0644 "$MNT/$stamp"
+        if ! arch-chroot "$MNT" test "/$stamp" -nt /usr; then
+            touch "$MNT/$stamp"
+        fi
+    done
+    if arch-chroot "$MNT" test "/etc/.updated" -nt /usr && \
+       arch-chroot "$MNT" test "/var/.updated" -nt /usr; then
+        ok "update-done stamps are newer than /usr"
+    else
+        die "could not mark /etc and /var as updated"
+    fi
+}
+
 install_boot() {
     local boot_log=/tmp/kavrion-bootctl.log
     if ! arch-chroot "$MNT" bootctl --esp-path=/boot install >"$boot_log" 2>&1; then
@@ -834,6 +888,8 @@ log "== provisioning Kavrion scripts"
 provision_system
 log "== installing systemd-boot and Kavrion Boot Image"
 install_boot
+log "== finalizing update state"
+finalize_update_state
 log "== validating the installed system"
 validate_target "$MNT" || die "post-install validation failed ($VALIDATION_FAILURES failed check(s)); log: $LOG"
 ok "post-install validation passed"

@@ -81,7 +81,15 @@ crate**: no tiene `Cargo.toml` y no se compila con `cargo`.
   con `cidata` ext4 (`/dev/vdc`, `x-install.env`) pasó en 58 s.
 - Arranque del disco instalado: ~28 s de pared desde el lanzamiento de QEMU;
   systemd `Startup finished in 250ms (kernel) + 24.897s (userspace) =
-  25.148s` (antes ~41 s y ~37.3 s de userspace). Fases: firmware 0.506 s,
+  25.148s` (antes ~41 s y ~37.3 s de userspace). Tras sellar
+  `/etc/.updated` y `/var/.updated` con `systemd-update-done` al final del
+  instalador, la imagen nueva `hyprland-target-w2.qcow2` (misma configuración
+  `full`/Hyprland) arranca en `313ms (kernel) + 20.401s (userspace)` (~22 s de
+  pared); `ldconfig`, `systemd-sysusers` y `systemd-update-done` ya no se
+  ejecutan. El initramfs monta `/run` con `mode=0755` y `/dev/shm` con
+  `mode=1777`, y systemd usa el target de journal por defecto con
+  `--show-status=yes` (el journal contiene `systemd[1]`; `journalctl -k` sigue
+  pendiente de `/dev/kmsg`/`syslog(2)` en el kernel). Fases: firmware 0.506 s,
   `kernel-uefi: start` 0.633 s, `kernel: boot ok` 0.640 s, userland 0.816 s,
   systemd start 1.163 s, local-fs 11.793 s, sysinit 22.375 s, basic 22.881 s,
   multi-user 25.879 s, login 26.288 s. La caché de directorios ext4 acelera

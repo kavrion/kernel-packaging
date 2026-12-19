@@ -52,6 +52,7 @@ Validación local del workspace y del empaquetado: `cargo test --workspace`,
 bash repos/kernel-packaging/tools/build-packages.sh
 # Salida por defecto: cache/kavrion-repo/
 #   packages/*.xp          kavrion-kernel, policy, scripts, xpm, xpkg, xpm-aur
+#                          + extras AUR de escritorio si hay paquetes prebuilt
 #   repo/kavrion.db        base de sincronización de xpm
 #   repo/kavrion.files
 #   repo/*.xp
@@ -67,7 +68,16 @@ falta (usar `KAVRION_SKIP_BUILD=1` para reutilizarlos), y empaqueta con
 - `xpkg build` de recetas temporales para los binarios `xpm`, `xpkg` y
   `xpm-aur` (con `xpm>=0.1.0-30`, `git`, `xz`, `gcc-libs`,
   `arch-install-scripts` y `base-devel`/`pacman` opcionales);
-- `xpkg repo-add repo/kavrion.db <pkg>` por cada `.xp` (6 paquetes).
+- importación como `.xp` de los extras AUR del escritorio
+  (`quickshell-git`, `swayosd-git`, `bibata-cursor-theme`, `mpvpaper`,
+  `networkmanager-dmenu-git`) desde paquetes Arch prebuilt
+  (`<name>-*.pkg.tar.*`): busca en `KAVRION_AUR_PREBUILT_DIR`,
+  `cache/aur-packages`, `~/.cache/xpm-aur/packages` y `/var/cache/pacman/pkg`.
+  Genera una receta `XBUILD` temporal que conserva `.PKGINFO` (dependencias,
+  `provides`, `conflicts`) y extrae el árbol con `bsdtar` en `$pkgdir`.
+  Si falta alguno avisa; `KAVRION_REQUIRE_AUR_EXTRAS=1` lo hace fatal;
+- `xpkg repo-add repo/kavrion.db <pkg>` por cada `.xp` (6 base + extras AUR
+  importados; 11 con los cinco extras de Hyprland).
 
 `xpm sync` exige `<repo>.db` y `<repo>.files`; por eso el nombre es
 `kavrion.db` (no `kavrion.db.tar.zst`) y los `.xp` deben copiarse junto a la

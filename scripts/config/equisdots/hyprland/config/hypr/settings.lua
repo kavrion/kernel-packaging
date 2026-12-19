@@ -11,10 +11,18 @@
 
 local X = require("colors")
 local semver = require("lib.semver")
+local backend = require("lib.backend")
 
 -- Hyprland 0.57 removed the hyprlang provider and deprecated/moved a few
 -- options. Keep the old keys only on <= 0.56 so both lines stay warning-free.
 local IS_057 = semver.satisfies(hl.version(), ">=0.57.0") == 0
+-- Software sessions (Kavrion/Mesa llvmpipe, or LIBGL_ALWAYS_SOFTWARE=1) keep
+-- backdrop blur off: it makes the compositor take >8-15 s to answer IPC.
+local SOFTWARE_RENDER = backend.is_software()
+if SOFTWARE_RENDER then
+    -- Debug logging is costly under llvmpipe while the shell builds its layers.
+    hl.config({ debug = { disable_logs = true } })
+end
 
 hl.config({
     general = {
@@ -77,7 +85,7 @@ hl.config({
         },
 
         blur = {
-            enabled           = true,
+            enabled           = not SOFTWARE_RENDER,
             size              = 8,
             passes            = 3,
             new_optimizations = true,
@@ -175,6 +183,7 @@ end
 
 hl.config({
     xwayland = {
+        enabled = true,
         force_zero_scaling = true,
     },
 })

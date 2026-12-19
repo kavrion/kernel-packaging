@@ -415,6 +415,79 @@ else
     bash "$DOTS_BIN" install || warn "dots install finished with warnings"
 fi
 
+# The shell imports `sdk` from core/ (equisdots/plugin-sdk/qml); the snapshot
+# vendors it at shell/core/sdk. Keep a small fallback error visible if a
+# refreshed snapshot ever loses it.
+if [[ ! -s "$QS/core/sdk/PluginHost.qml" || ! -s "$QS/core/sdk/qmldir" ]]; then
+    warn "quickshell plugin SDK missing under $QS/core/sdk (copy equisdots/plugin-sdk/qml into the snapshot)"
+fi
+
+# dots deploys the plugin install registry from equisdots/plugins; offline
+# snapshots without the hub still need a valid (empty) registry so the shell
+# Plugins page does not warn.
+ensure_plugins_registry() {
+    local reg="$QS/plugins-registry.json"
+    mkdir -p "$QS" 2>/dev/null || true
+    if [[ -s "$BASE/plugins/registry.json" ]]; then
+        cp -f "$BASE/plugins/registry.json" "$reg" 2>/dev/null || true
+    fi
+    if [[ ! -s "$reg" ]]; then
+        cat > "$reg" <<'EOF'
+{
+  "version": 1,
+  "plugins": []
+}
+EOF
+        log "plugins: seeded an empty registry -> $reg"
+    elif has_cmd jq && ! jq -e . "$reg" >/dev/null 2>&1; then
+        warn "plugins-registry.json is invalid JSON; replacing with an empty registry"
+        cat > "$reg" <<'EOF'
+{
+  "version": 1,
+  "plugins": []
+}
+EOF
+    fi
+}
+ensure_plugins_registry
+
+# Default wallpaper: the shell's glass/lock surfaces read
+# ~/.cache/quickshell/wallpaper_picker/current_wallpaper.png, and init.sh
+# picks a file from ~/.config/hypr/wallpapers on first session. Seed both a
+# default image in Pictures/Wallpapers + hypr/wallpapers and the cache copy so
+# a fresh desktop has no missing-file warnings.
+ensure_default_wallpaper() {
+    local name="kavrion-default.png"
+    local pics="$HOME/Pictures/Wallpapers" hypr_wall="$HYPR/wallpapers"
+    local cache="${XDG_CACHE_HOME:-$HOME/.cache}/quickshell/wallpaper_picker"
+    local src="" cand
+    mkdir -p "$pics" "$hypr_wall" "$cache" 2>/dev/null || true
+    for cand in \
+        "$hypr_wall/$name" \
+        "${X_HYPR_CONFIG:-/usr/share/x/config}/equisdots/hyprland/config/hypr/wallpapers/$name" \
+        "$PAYLOAD/equisdots/hyprland/config/hypr/wallpapers/$name"; do
+        if [[ -s "$cand" ]]; then src="$cand"; break; fi
+    done
+    if [[ -n "$src" ]]; then
+        [[ -s "$pics/$name" ]] || cp -f "$src" "$pics/$name" 2>/dev/null || \
+            warn "wallpaper: could not copy default to $pics/$name"
+        [[ -s "$hypr_wall/$name" ]] || cp -f "$src" "$hypr_wall/$name" 2>/dev/null || \
+            warn "wallpaper: could not copy default to $hypr_wall/$name"
+    else
+        warn "wallpaper: default image not found; cache left unchanged"
+    fi
+    if [[ ! -s "$cache/current_wallpaper.png" ]]; then
+        local fallback="$src"
+        [[ -n "$fallback" ]] || fallback="$pics/$name"
+        if [[ -n "$fallback" && -s "$fallback" ]]; then
+            cp -f "$fallback" "$cache/current_wallpaper.png" 2>/dev/null || true
+            chmod 644 "$cache/current_wallpaper.png" 2>/dev/null || true
+            log "wallpaper: seeded cache $cache/current_wallpaper.png"
+        fi
+    fi
+}
+ensure_default_wallpaper
+
 # --- xwww wallpaper daemon (davincix needs it) ------------------------------
 # The standalone installer lives in equisdots/dots; it downloads the
 # checksum-verified release (source build as fallback) into /usr/local/bin.
@@ -503,7 +576,11 @@ if [[ "${X_HYPR_ENABLE_SDDM:-0}" == "1" ]]; then
     root systemctl enable sddm.service 2>/dev/null || true
 fi
 root systemctl enable power-profiles-daemon.service 2>/dev/null || true
-root systemctl enable swayosd-libinput-backend.service 2>/dev/null || true
+# swayosd-libinput-backend connects to the seat/D-Bus at boot and fails in a
+# loop on Kavrion (the shell already renders its own OSD and swayosd-server is
+# not autostarted). Keep the system unit masked like the installer does.
+root systemctl disable swayosd-libinput-backend.service 2>/dev/null || true
+root systemctl mask swayosd-libinput-backend.service 2>/dev/null || true
 root systemctl enable bluetooth.service 2>/dev/null || true
 root systemctl --global enable pipewire pipewire-pulse wireplumber 2>/dev/null || true
 systemctl --user enable easyeffects.service 2>/dev/null || true

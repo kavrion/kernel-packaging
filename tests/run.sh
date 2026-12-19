@@ -21,6 +21,10 @@ bash -n iso/build-iso.sh
 bash -n iso/profiledef.sh
 bash -n scripts/bin/x
 for f in scripts/bin/x-*.sh scripts/install/*.sh scripts/install/helpers/*.sh \
+         scripts/tools/hyprland-install.sh \
+         scripts/config/equisdots/hyprland/scripts/init.sh \
+         scripts/config/equisdots/hyprland/scripts/glass-sync.sh \
+         scripts/config/equisdots/hyprland/scripts/quickshell-start.sh \
          installer/*.sh installer/xinstall iso/airootfs/root/.automated_script.sh; do
   bash -n "$f"
 done
@@ -37,10 +41,32 @@ if command -v cc >/dev/null 2>&1 && command -v cpio >/dev/null 2>&1; then
     echo "initramfs init must be a static ELF" >&2
     exit 1
   fi
+  if strings "$initrd_tmp/init" | grep -q 'SYSTEMD_LOG_TARGET=console'; then
+    echo "initramfs init must not force SYSTEMD_LOG_TARGET=console" >&2
+    exit 1
+  fi
+  if ! strings "$initrd_tmp/init" | grep -qx -- '--show-status=yes'; then
+    echo "initramfs init must keep console boot status (--show-status=yes)" >&2
+    exit 1
+  fi
+  for data in 'mode=0755' 'mode=1777'; do
+    if ! strings "$initrd_tmp/init" | grep -qx "$data"; then
+      echo "initramfs init is missing tmpfs mount data $data" >&2
+      exit 1
+    fi
+  done
   rm -rf "$initrd_tmp"
   trap - EXIT
 else
   echo "cc/cpio not found; skipped initramfs build" >&2
+fi
+
+echo "== hyprland config defaults =="
+if command -v lua5.5 >/dev/null 2>&1; then
+  lua5.5 tests/hypr-software-defaults-test.lua
+  ( cd scripts/config/equisdots/hyprland && lua5.5 tests/settings_version_gate_test.lua )
+else
+  echo "lua5.5 not found; skipped hyprland Lua config tests" >&2
 fi
 
 echo "== policy schema =="

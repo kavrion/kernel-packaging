@@ -64,14 +64,22 @@ Flujo de `init`:
    - `root=auto` o ausencia de `root=`: escanea dispositivos ext4 y elige el
      primero que contenga el `init` solicitado.
 3. Desmonta el montaje RO automático de `/mnt`, monta la raíz en RW y monta
-   proc, sysfs, cgroup2, devtmpfs, devpts, tmpfs en `/dev/shm` y `/run`.
+   proc, sysfs, cgroup2, devtmpfs, devpts y tmpfs con datos explícitos:
+   `/dev/shm` con `mode=1777` y `/run` con `mode=0755`. Así `/run` no queda
+   sticky world-writable (el default tmpfs del kernel es 1777) y systemd no
+   marca sus ficheros generados como world-writable.
 4. Antes del chroot copia `/etc/resolv.conf` desde el initramfs a
    `/mnt/etc/resolv.conf`; si el archivo del initramfs no existe, no pisa el
    del sistema.
-5. `chroot /mnt`, `chdir("/")` y `execve` de `/usr/lib/systemd/systemd
-   --log-target=console` (o del `init=` indicado). El `argv` tiene 3 entradas
-   con `NULL` final; la falta de terminador anterior provocaba `execve
-   rc=-14` al crecer el binario.
+5. `chroot /mnt`, `chdir("/")` y `execve` de `/usr/lib/systemd/systemd` (o del
+   `init=` indicado) sin forzar `SYSTEMD_LOG_TARGET=console`: el nivel queda en
+   `SYSTEMD_LOG_LEVEL=info` y el target por defecto de systemd
+   (`journal`/`journal-or-kmsg`), de modo que `journalctl -b` conserva los
+   mensajes de `systemd[1]`; para systemd se pasa `--show-status=yes` y la
+   consola sigue mostrando el estado de arranque. El `argv` termina en `NULL`;
+   la falta de terminador anterior provocaba `execve rc=-14` al crecer el
+   binario. La captura de logs del kernel (`journalctl -k`) depende de que el
+   kernel exponga `/dev/kmsg` o `syslog(2)`.
 
 El stub UEFI (`kernel/src/bin/uefi.rs`) acepta las opciones de arranque que
 entrega `systemd-boot`/`LoadImage` (UTF-16LE de UEFI o bytes ASCII) y las pasa
@@ -102,6 +110,17 @@ x86_64 GNU/Linux`; `hostnamectl` muestra `Operating System: Kavrion` y
    paquetes `.xp` para el repositorio local. `xpm-aur` declara
    `xpm>=0.1.0-30`, `git`, `xz`, `gcc-libs` y `arch-install-scripts`, con
    `base-devel`/`pacman` opcionales.
+6b. Importa como `.xp` los extras AUR del escritorio Hyprland
+   (`quickshell-git`, `swayosd-git`, `bibata-cursor-theme`, `mpvpaper`,
+   `networkmanager-dmenu-git`) desde paquetes Arch prebuilt
+   (`KAVRION_AUR_PREBUILT_DIR`, `cache/aur-packages`,
+   `~/.cache/xpm-aur/packages` o `/var/cache/pacman/pkg`). La receta temporal
+   conserva dependencias, `provides` y `conflicts` del `.PKGINFO` y extrae el
+   contenido con `bsdtar`. Sin paquetes prebuilt avisa y continúa con los 6
+   paquetes base; `KAVRION_REQUIRE_AUR_EXTRAS=1` falla si falta alguno. El
+   perfil `desktop-hyprland.x86_64` los incluye, así que la instalación offline
+   y online los resuelve desde el repositorio local sin depender de AUR.
+   `xpkg` emite extensiones GNU long-name para rutas largas de Quickshell.
 7. Crea el repositorio local en `OUT_DIR/repo/`:
    - copia los `.xp` al directorio;
    - ejecuta `xpkg repo-add "$repo/kavrion.db" <pkg>` por paquete.
@@ -149,10 +168,31 @@ deja habilitado por defecto.
   ser idempotente;
 - deja `<ESP>/EFI/BOOT/initramfs.cpio` como fallback;
 - escribe `<ESP>/loader/entries/kavrion.conf` con `efi` y `options`, y crea
-  `loader.conf` si falta;
+  `loader.conf` si falta con `default kavrion.conf` y `timeout 0` (normaliza
+  `default`/`timeout` de imágenes anteriores y conserva el resto de claves);
 - obtiene la cmdline de `--cmdline`, `X_KERNEL_CMDLINE`,
   `/etc/kernel/cmdline` o `/proc/cmdline` (derivando `root=UUID=... rw` si
   falta).
+
+Payload equisdots desplegado por `x setup --user` / `hyprland-install.sh`:
+
+- el snapshot vendorizado incluye `equisdots/shell/core/sdk/` copiado de
+  `equisdots/plugin-sdk/qml` (Apache-2.0; ver `core/sdk/LICENSE` y `NOTICE`);
+- `plugins-registry.json` se copia del snapshot o se siembra como registro
+  JSON válido vacío (`{"version":1,"plugins":[]}`) si no hay plugins;
+- se despliega `kavrion-default.png` en `~/Pictures/Wallpapers` y
+  `~/.config/hypr/wallpapers`, y se copia a
+  `~/.cache/quickshell/wallpaper_picker/current_wallpaper.png` si falta;
+- `autostart.lua` lanza `quickshell-start.sh` con
+  `QT_QUICK_BACKEND=${QT_QUICK_BACKEND:-software}`; el helper busca
+  `quickshell`/`qs`, completa `WAYLAND_DISPLAY` si el socket existe y ejecuta
+  `Shell.qml`. `lib/backend.lua` detecta Kavrion/llvmpipe (`/proc/version`,
+  `LIBGL_ALWAYS_SOFTWARE=1`) y desactiva blur de ventanas y reglas de capa en
+  software (`blur = false`, logs de debug desactivados; forzable con
+  `HYPRLAND_SOFTWARE=0|1`), manteniendo el aspecto completo en hardware;
+- `swayosd-libinput-backend.service` de sistema se enmascara: falla en bucle
+  por seat/D-Bus en Kavrion y el shell ya dibuja su propio OSD;
+  `swayosd-server` no se autostartea.
 
 ## 6. Instalador (`installer/`)
 
@@ -266,8 +306,16 @@ sobre la raíz en marcha. En el sistema instalado se usa `xpm` (por ejemplo
    `EFI/systemd/systemd-bootx64.efi` (cabeceras PE); ejecuta
    `x kernel sync --cmdline ...`, que exige una ESP vfat montada (salvo
    `X_KERNEL_ESP_DIR` o `X_KERNEL_ESP_IS_DIR=1`; falla claro en un sistema
-   instalado con `/boot` ext4), corrige `loader.conf` para que el default sea
-   `kavrion.conf` y exige el KBI `kavrion-*.efi` en `/boot/EFI/Linux`.
+   instalado con `/boot` ext4), corrige `loader.conf` (`default kavrion.conf`,
+   `timeout 0`) y exige el KBI `kavrion-*.efi` en `/boot/EFI/Linux`.
+   Después ejecuta `finalize_update_state`: `touch /usr`,
+   `/usr/lib/systemd/systemd-update-done` (o fallback con
+   `TIMESTAMP_NSEC` del mtime de `/usr`) y garantiza que
+   `/etc/.updated` y `/var/.updated` existen y no son más antiguos que `/usr`.
+   En el siguiente arranque `ConditionNeedsUpdate` se evalúa falso y se saltan
+   `ldconfig`, `systemd-sysusers`, `systemd-tmpfiles` y `systemd-update-done`
+   de primer arranque; el hwdb pregenerado y las unidades enmascaradas se
+   mantienen.
 7. **Validación post-instalación** (`validate.sh`, sourced por `install.sh`):
    `validate_target` comprueba antes de desmontar:
    - montajes (raíz ext4, ESP vfat) y UUID de raíz;
@@ -281,9 +329,24 @@ sobre la raíz en marcha. En el sistema instalado se usa `xpm` (por ejemplo
      shell del usuario, binarios de escritorio/virtualización), layout del
      kernel, `/etc/kavrion/profile`,
      política, `x info` y `x kernel list`;
+   - escritorio Hyprland (solo con `desktop=hyprland`): binarios
+     `Hyprland`/`start-hyprland`/`hyprctl`/`Xwayland`, entrada
+     `/usr/share/wayland-sessions/hyprland.desktop`, target
+     `hyprland-session.target`, `~/.config/hypr/hyprland.lua` y
+     `Shell.qml`, SDK de plugin (`core/sdk/qmldir` y `PluginHost.qml`),
+     `plugins-registry.json` como JSON válido, wallpaper por defecto y caché
+     `current_wallpaper.png`, fallback `QT_QUICK_BACKEND` en `autostart.lua`,
+     guardas de blur software en `settings.lua`/`layers.lua`, XWayland
+     habilitado en `settings.lua`, regla tmpfiles de `/tmp/.X11-unix`,
+     `quickshell`/`qs`, `swayosd-server`/`swayosd-client`, tema
+     `Bibata-Modern-Classic`, `mpvpaper`, `networkmanager_dmenu`,
+     configuración y unidades de portales XDG (Hyprland y base) y unidades
+     dbus de usuario. Con `sway`/`niri`/`kde` solo se exige su binario como
+     antes; el perfil `core` no ejecuta ninguna comprobación de escritorio;
    - hostname/hosts, `os-release`/`issue`, locale/locale generado,
      `vconsole.conf`, timezone/localtime, `fstab`, cmdline, eliminación de
-     `10-arch`, `hwdb.bin` y marcas del parche de systemd;
+     `10-arch`, marcas `.updated` de `/etc` y `/var` relativas a `/usr`,
+     `hwdb.bin` y marcas del parche de systemd;
    - usuario (existencia, home y owner, shell, hash de contraseña, grupos
      `wheel`/`video`/`render`/`input`/`audio` y `kvm`/`libvirt` con
      virtualización), sintaxis de sudoers, regla de `wheel`, ausencia del
@@ -291,11 +354,14 @@ sobre la raíz en marcha. En el sistema instalado se usa `xpm` (por ejemplo
    - servicios: `getty@tty1` habilitado, `serial-getty@ttyS0` no habilitado,
      `systemd-hwdb-update` y `archlinux-keyring-wkd-sync.timer` enmascarados,
      estado de NetworkManager según política (habilitado/no enmascarado o
-     enmascarado), drop-in DNS, unidades user de PipeWire con perfil `full`,
+     enmascarado), drop-in DNS, unidades user de PipeWire globalmente
+     habilitadas con perfil `full` o cualquier escritorio,
+     `swayosd-libinput-backend.service` enmascarado con Hyprland,
      `sddm`/`plasmalogin` con KDE, `libvirtd`/`virtlogd` con virtualización y
      perfiles WiFi si `X_WIFI_USED=1`;
    - arranque: `BOOTX64.EFI` y `EFI/systemd/systemd-bootx64.efi` con cabecera
-     PE, `loader.conf` default `kavrion.conf`, entrada KBI con `efi` existente
+     PE, `loader.conf` default `kavrion.conf` con `timeout 0`, entrada KBI con
+     `efi` existente
      y `options` iguales a la cmdline, sección `.kavrion` en el KBI y sha256
      del initramfs de fallback igual al del paquete.
    Cada fallo incrementa `VALIDATION_FAILURES`; `install.sh` muere con
@@ -375,7 +441,9 @@ todavía); el sistema instalado es el que arranca con Kavrion y su initramfs.
 
 - sintaxis de `PKGBUILD`, `scripts/`, `installer/` (incluido `validate.sh`),
   `tools/` e `iso/`;
-- compilación del initramfs oficial y comprobación de cpio/ELF estático;
+- compilación del initramfs oficial, cpio/ELF estático y datos de montaje
+  (`/run` 0755, `/dev/shm` 1777) sin `SYSTEMD_LOG_TARGET=console` pero con
+  `--show-status=yes`;
 - `tests/kernel-sync-test.sh`: KBI, sección `.kavrion`, entrada `systemd-boot`,
   idempotencia y `x kernel list`;
 - `tests/installer-test.sh`: plan `X_DRY=1`, NetworkManager por defecto y
@@ -388,8 +456,9 @@ Validación local realizada en QEMU/OVMF/KVM con la imagen de laboratorio:
 
 - `cargo test --workspace`, `cargo fmt --check` y `cargo clippy` (host y UEFI):
   OK; `tests/run.sh` de `kernel-packaging`: OK.
-- `tools/build-packages.sh` genera los 6 `.xp` (incluido `xpm-aur`) y
-  `kavrion.db`/`kavrion.files`.
+- `tools/build-packages.sh` genera los 6 `.xp` base (incluido `xpm-aur`) y,
+  con paquetes prebuilt en caché, los 5 extras AUR de Hyprland como `.xp`
+  (11 en total) más `kavrion.db`/`kavrion.files`.
 - `xpm` sincroniza el repo local y resuelve/instala `kavrion-kernel`,
   `kavrion-kernel-policy` y `kavrion-scripts`.
 - **Instalación offline E2E (2026-12-17):** perfil `core` en QEMU/OVMF con

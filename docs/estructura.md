@@ -34,7 +34,8 @@ kernel-packaging/
 │   ├── packages/             # listas core/full/desktop-{sway,hyprland,niri,kde}/virtualización
 │   └── kavrion-autoinstall.service
 ├── tools/
-│   └── build-packages.sh     # xpkg + repositorio local kavrion.db
+│   ├── build-packages.sh     # xpkg + repositorio local kavrion.db
+│   └── hyprland-install.sh   # despliegue offline/online del payload equisdots (SDK, registry, wallpaper, servicios)
 ├── iso/
 │   ├── profiledef.sh         # perfil mkarchiso y permisos del live
 │   ├── packages.x86_64       # paquetes del live
@@ -74,7 +75,7 @@ workspace de Cargo de la raíz.
 | Archivo | Responsabilidad |
 |---|---|
 | `PKGBUILD` | Metadatos, dependencias, `build()` y `package()` de `kavrion-kernel`; usa `cargo xtask uefi` + `initramfs/build.sh` o artefactos locales |
-| `initramfs/init.c` | PID 1 freestanding: cmdline, root/UUID/LABEL/escaneo ext4, montajes, copia de `/etc/resolv.conf` si existe y exec de systemd con `argv` terminado en `NULL` |
+| `initramfs/init.c` | PID 1 freestanding: cmdline, root/UUID/LABEL/escaneo ext4, montajes (`/run` `mode=0755`, `/dev/shm` `mode=1777`), copia de `/etc/resolv.conf` si existe y exec de systemd con `argv` terminado en `NULL` y `SYSTEMD_LOG_LEVEL=info` sin forzar target console |
 | `initramfs/init.ld` | Layout estático W^X a `0x400000` |
 | `initramfs/build.sh` | Compila `init` y empaqueta `initramfs.cpio` reproducible |
 | `kavrion-kernel.install` | `post_install`/`post_upgrade` llaman al sync; nunca a `mkinitcpio`/`depmod` |
@@ -87,15 +88,15 @@ workspace de Cargo de la raíz.
 | `scripts/bin/x-kernel-sync.sh` | Construye KBI, staging del initramfs y entrada `systemd-boot` |
 | `scripts/install/system.sh` | Orquesta `config -> hardware -> login -> post-install` |
 | `scripts/install/helpers/pkg.sh` | Backend xpm (con fallback pacman opcional) |
-| `installer/install.sh` | Flujo real: GPT/ESP/ext4, xpm, branding y configuración (os-release, 10-arch, hwdb, systemd patch, getty, NetworkManager habilitado por defecto con opt-out), aprovisionamiento, boot y validación post-instalación |
-| `installer/validate.sh` | `validate_target`: valida montajes, paquetes, ejecutables, kernel, branding, usuario/grupos/sudoers, servicios, red, bootloader, KBI e initramfs; cualquier fallo incrementa `VALIDATION_FAILURES` y aborta antes de `KAVRION_INSTALL_DONE` |
+| `installer/install.sh` | Flujo real: GPT/ESP/ext4, xpm, branding y configuración (os-release, 10-arch, hwdb, systemd patch, getty, NetworkManager habilitado por defecto con opt-out), aprovisionamiento, boot, `systemd-update-done` con `touch /usr` para sellar `/etc/.updated` y `/var/.updated`, y validación post-instalación |
+| `installer/validate.sh` | `validate_target`: valida montajes, paquetes, ejecutables, kernel, branding, usuario/grupos/sudoers, servicios, red, bootloader (`loader.conf` con `timeout 0`), KBI, initramfs, sellos `.updated` y, con `desktop=hyprland`, binarios/config/SDK de plugin/registro/wallpaper/caché/backend software de Quickshell, XWayland, swayosd (unidad de sistema enmascarada), Bibata, mpvpaper, networkmanager-dmenu, portales y unidades de sesión; cualquier fallo incrementa `VALIDATION_FAILURES` y aborta antes de `KAVRION_INSTALL_DONE` |
 | `installer/guard.sh` | `kavrion_require_live_environment`: rechaza `xinstall`/`install.sh` sobre una raíz ya instalada (label `kavrion-root` o `/etc/kavrion/profile` sin `/run/archiso`), salvo `KAVRION_ALLOW_INSTALL_FROM_INSTALLED=1` |
 | `installer/configurator.sh` | Recoge opciones en texto/gum y escribe el JSON de instalación, incluido `"networkmanager":"yes|no"` |
 | `installer/autoinstall.sh` | Autoinstalación desde `cidata` con `KAVRION_AUTO=1` o `kavrion.auto=1`/`xauto=1`; falla si falta `cidata`/JSON, carga `x-install.env` antes de `network_setup` |
 | `installer/network.sh` | Red Ethernet/WiFi del live y copia de conexiones WiFi al target |
 | `installer/ui.sh` | Interfaz gum con fallback de texto |
 | `installer/packages/*.x86_64` | Listas `core`, `full`, `desktop-{sway,hyprland,niri,kde}` y `virtualization` |
-| `tools/build-packages.sh` | Construye PE+initramfs, `.xp` con xpkg y el repo local `kavrion.db` |
+| `tools/build-packages.sh` | Construye PE+initramfs, `.xp` con xpkg, importa extras AUR prebuilt de escritorio como `.xp` y crea el repo local `kavrion.db` |
 | `iso/airootfs/root/.bash_profile` | Ejecuta `.automated_script.sh` y lanza `xinstall` en `tty1` (salvo `auto`/`no_tui` en cmdline) |
 | `iso/airootfs/etc/systemd/system/getty@tty1.service.d/autologin.conf` | Autologin root en `tty1` (`agetty --autologin root --noclear`); enlace en `getty.target.wants` |
 | `iso/airootfs/root/.automated_script.sh` | Automatización del live; espera hasta 120 s por red y avisa si falla |
@@ -122,6 +123,7 @@ workspace
                 ├── kavrion-kernel-policy .xp
                 ├── kavrion-scripts .xp
                 ├── xpm .xp / xpkg .xp / xpm-aur .xp
+                ├── extras AUR .xp (quickshell, swayosd, bibata, mpvpaper, nm-dmenu)
                 └── repo/{kavrion.db,kavrion.files,*.xp}
 
 xinstall (installer/install.sh)

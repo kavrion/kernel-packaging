@@ -81,14 +81,19 @@ por `initramfs/build.sh` (salida `init` + `initramfs.cpio` newc reproducible,
    ext4 buscando el `init` solicitado (`root=auto` o sin `root=`). No abre
    nodos de caracteres (evita bloquearse en consola).
 3. Desmonta el montaje RO automático de `/mnt`, monta la raíz ext4 en RW y
-   monta proc, sysfs, cgroup2, devtmpfs, devpts, tmpfs en `/dev/shm` y `/run`.
+   monta proc, sysfs, cgroup2, devtmpfs, devpts y tmpfs con datos explícitos:
+   `/dev/shm` con `mode=1777` y `/run` con `mode=0755`.
 4. Copia `/etc/resolv.conf` desde el initramfs a `/mnt/etc/resolv.conf` antes
    del chroot/exec de systemd; si el archivo del initramfs no existe, no pisa
    el del sistema.
-5. `chroot /mnt`, `chdir("/")` y `execve` de `/usr/lib/systemd/systemd
-   --log-target=console` (o `/usr/lib/systemd/systemd`/`init=`). El `argv`
-   tiene 3 entradas con `NULL` final; la falta de terminador anterior causaba
-   `execve rc=-14` al crecer el binario.
+5. `chroot /mnt`, `chdir("/")` y `execve` de `/usr/lib/systemd/systemd` (o del
+   `init=` indicado) con `SYSTEMD_LOG_LEVEL=info` y sin
+   `SYSTEMD_LOG_TARGET=console` ni `--log-target=console`, para que systemd
+   use su target por defecto y sus mensajes queden en el journal; se pasa
+   `--show-status=yes` para conservar el estado de arranque en consola. El
+   `argv` termina en `NULL`; la falta de terminador anterior causaba
+   `execve rc=-14` al crecer el binario. `journalctl -k` requiere que el kernel
+   exponga `/dev/kmsg`/`syslog(2)`.
 
 El stub UEFI lee `LoadOptions` de `LoadedImage`, acepta UTF-16LE de UEFI o
 bytes ASCII, lo limita a 512 bytes, lo copia al heap estático antes de
@@ -109,9 +114,14 @@ lo publica en `/proc/cmdline`.
 `tools/build-packages.sh` prepara `artifacts/` y construye el `.xp` oficial
 con `xpkg kavrion kernel --artifacts ... --outdir ... --release <pkgrel>`, y
 construye con `xpkg build` los `.xp` de `kavrion-kernel-policy`,
-`kavrion-scripts`, `xpm`, `xpkg` y `xpm-aur`; después copia los `.xp` al
-directorio del repositorio y ejecuta `xpkg repo-add kavrion.db <pkg>` por
-paquete. `xpm-aur` se empaqueta desde `XPM_AUR_BIN`,
+`kavrion-scripts`, `xpm`, `xpkg` y `xpm-aur`; importa además los extras AUR
+de Hyprland (`quickshell-git`, `swayosd-git`, `bibata-cursor-theme`,
+`mpvpaper`, `networkmanager-dmenu-git`) desde paquetes Arch prebuilt si están
+en `KAVRION_AUR_PREBUILT_DIR`, `cache/aur-packages`, `~/.cache/xpm-aur/packages`
+o `/var/cache/pacman/pkg`, y después copia los `.xp` al directorio del
+repositorio y ejecuta `xpkg repo-add kavrion.db <pkg>` por paquete.
+`xpkg` usa extensiones GNU long-name para rutas largas (QML de Quickshell).
+`xpm-aur` se empaqueta desde `XPM_AUR_BIN`,
 `repos/xpm-aur/target/release/xpm-aur` o `cache/xpm/xpm-aur/bin/xpm-aur`
 (`0.1.4-7`) y declara `xpm>=0.1.0-30`, `git`, `xz`, `gcc-libs` y
 `arch-install-scripts`, con `base-devel`/`pacman` opcionales. El instalador lo
@@ -193,8 +203,10 @@ initramfs, KBI e instalador.
   `.kavrion.initrd`, truncado a 8 bytes) con `initramfs.cpio`, calcula la VMA
   tras `SizeOfImage` y deja el KBI en `/boot/EFI/Linux/kavrion-<version>.efi`;
   también mantiene el initramfs de fallback en `EFI/BOOT/initramfs.cpio`,
-  escribe `loader/entries/kavrion.conf` (`efi` + `options`) y normaliza
-  `TimeDateStamp`/`CheckSum` del PE para ser reproducible e idempotente.
+  escribe `loader/entries/kavrion.conf` (`efi` + `options`), crea o normaliza
+  `loader/loader.conf` con `default kavrion.conf` y `timeout 0` (arranque
+  directo sin espera de menú) y normaliza `TimeDateStamp`/`CheckSum` del PE
+  para ser reproducible e idempotente.
 - La entrada de `systemd-boot` pasa `options root=UUID=<root> rw` (o la cmdline
   de `/etc/kernel/cmdline`/`--cmdline`) al KBI. El stub la entrega al kernel y
   `/proc/cmdline` la expone al init.
@@ -315,16 +327,22 @@ con el directorio del kernel y con la metadata que consume `x`.
   enmascara `archlinux-keyring-wkd-sync.timer`, parchea systemd a
   `262.2-1-kavr` y `Detected machine type`, pre-genera/copia `hwdb.bin` y
   enmascara `systemd-hwdb-update.service`, habilita `getty@tty1`, deshabilita
-  `serial-getty@ttyS0` y escribe
+  `serial-getty@ttyS0`, ejecuta `systemd-update-done` tras `touch /usr` para
+  dejar `/etc/.updated` y `/var/.updated` al día (evita los rebuilds de
+  `ConditionNeedsUpdate` en cada arranque) y escribe
   `/etc/NetworkManager/conf.d/10-kavrion-dns.conf` (`dns=default`,
   `rc-manager=file`). NetworkManager queda habilitado por defecto y se
   desactiva con `"networkmanager":"no"` en el JSON o
   `KAVRION_ENABLE_NETWORKMANAGER=0`. Los fallos de aprovisionamiento y de
   validación son fatales: `installer/validate.sh` (sourced por `install.sh`)
   valida paquetes, ejecutables, usuario, servicios, red, branding, bootloader,
-  KBI e initramfs de fallback, y `install.sh` muere con
-  `post-install validation failed` antes de `KAVRION_INSTALL_DONE`. Sin
-  instrumentación de debug.
+  KBI e initramfs de fallback (y, con `desktop=hyprland`, Quickshell, su SDK
+  de plugin vendorizado `core/sdk`, `plugins-registry.json` JSON válido,
+  wallpaper/caché `current_wallpaper.png`, fallback `QT_QUICK_BACKEND` y
+  guardas de blur software, XWayland, swayosd con la unidad de sistema
+  enmascarada, Bibata, mpvpaper, networkmanager-dmenu, portales y unidades de
+  sesión), y `install.sh` muere con `post-install validation failed` antes de
+  `KAVRION_INSTALL_DONE`. Sin instrumentación de debug.
 - Restricciones: solo UEFI, raíz ext4, sin LUKS/btrfs y sin módulos
   Linux/DKMS. El escritorio Wayland se instala con paquetes xpm; equisdots es
   una capa opcional, no parte de la imagen base.

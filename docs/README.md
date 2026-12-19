@@ -24,8 +24,9 @@ compila con `cargo` y no contiene código de kernel.
 - [`../scripts/XBUILD`](../scripts/XBUILD) empaqueta `kavrion-scripts` (CLI
   `x`, fases de aprovisionamiento y scripts de `xinstall`).
 - [`../tools/build-packages.sh`](../tools/build-packages.sh) construye con
-  `xpkg` los 6 `.xp` (kernel, política, scripts, `xpm`, `xpkg`, `xpm-aur`) y
-  el repositorio local `kavrion.db`/`kavrion.files` para xpm. `xpm-aur`
+  `xpkg` los 6 `.xp` base (kernel, política, scripts, `xpm`, `xpkg`, `xpm-aur`),
+  importa los 5 extras AUR de Hyprland desde paquetes prebuilt si están en
+  caché y crea el repositorio local `kavrion.db`/`kavrion.files` para xpm. `xpm-aur`
   declara `xpm>=0.1.0-30`, `git`, `xz`, `gcc-libs` y `arch-install-scripts`,
   con `base-devel`/`pacman` como opcionales.
 - [`../installer/`](../installer/) contiene `xinstall` adaptado a Kavrion:
@@ -122,7 +123,7 @@ compila con `cargo` y no contiene código de kernel.
 | [`../policy/policy.toml`](../policy/policy.toml) | Política | Perfiles, reglas, hooks, acciones y módulos | Para cambiar bloqueos/perfiles |
 | [`../scripts/`](../scripts/) | Aprovisionamiento | CLI `x`, fases root/user, helpers de xpm y KBI | Para cambiar `x setup`/`x kernel sync` |
 | [`../installer/`](../installer/) | `xinstall` | Configurador, autoinstalación, `install.sh`, `validate.sh`, listas | Para cambiar la instalación |
-| [`../tools/build-packages.sh`](../tools/build-packages.sh) | Empaquetado xpkg | `.xp` de kernel/política/scripts/xpm/xpkg/xpm-aur y repo local | Para publicar/probar paquetes |
+| [`../tools/build-packages.sh`](../tools/build-packages.sh) | Empaquetado xpkg | `.xp` de kernel/política/scripts/xpm/xpkg/xpm-aur, extras AUR prebuilt y repo local | Para publicar/probar paquetes |
 | [`../iso/`](../iso/) | Perfil ISO | `profiledef.sh`, `packages.x86_64`, GRUB, `build-iso.sh` | Para construir el medio live |
 | [`../tests/run.sh`](../tests/run.sh) | Pruebas locales | Sintaxis, initramfs, sintexis KBI/instalador, esquema, shasum, guardas y `sb-sign-test.sh` | Antes de tocar el empaquetado |
 | [`../tests/kernel-sync-test.sh`](../tests/kernel-sync-test.sh) | Prueba KBI | KBI, `.kavrion`, entrada `systemd-boot`, idempotencia | Al tocar `x kernel sync` |
