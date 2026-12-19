@@ -82,6 +82,8 @@ objcopy="$(xkernel_objcopy)" || die \
     "objcopy not found; install binutils or set X_KERNEL_OBJCOPY"
 command -v objdump >/dev/null 2>&1 || die \
     "objdump not found (binutils); it is required to lay out the KBI"
+command -v cmp >/dev/null 2>&1 || die \
+    "cmp not found; install diffutils (required to verify the KBI)"
 
 if [[ "$STAGE" -eq 1 ]]; then
     esp="$(xkernel_stage_dir)"

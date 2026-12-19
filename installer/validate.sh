@@ -35,7 +35,9 @@ validate_target() {
     tmp="$(mktemp -d)"
     local packages_file="$tmp/packages"
     unit_state() {
-        "${chroot_cmd[@]}" systemctl is-enabled "$1" 2>/dev/null | head -1 || true
+        # Inspect the target root directly; arch-chroot shares the live /run,
+        # whose generators/masks must not leak into target validation.
+        systemctl --root="$mnt" is-enabled "$1" 2>/dev/null | head -1 || true
     }
 
     validate_ok "starting post-install validation"
@@ -65,8 +67,12 @@ validate_target() {
         : > "$packages_file"
     fi
 
-    local required=(filesystem bash base archlinux-keyring kavrion-kernel-policy
-        kavrion-kernel kavrion-scripts xpm xpkg xpm-aur)
+    local required
+    if [[ "${KAVRION_ONLINE:-0}" == "1" ]]; then
+        required=(filesystem bash base archlinux-keyring)
+    else
+        required=(filesystem bash base archlinux-keyring kavrion-kernel-policy kavrion-kernel kavrion-scripts xpm xpkg xpm-aur)
+    fi
     local p
     local -a list_files=("$INSTALLER_DIR/packages/core.x86_64")
     if [[ "$PROFILE" == "full" ]]; then
@@ -262,7 +268,18 @@ validate_target() {
         grep -Eq '^arch_keyring_dir = "/etc/pacman.d/gnupg"$' "$mnt/etc/xpm.conf"
     validate_run "target /etc/xpm.conf has no unverified repo" \
         bash -c "! grep -Eq 'sig_level = \"never\"|database_sig_level = \"never\"|10\\.0\\.2\\.2:1819' '$mnt/etc/xpm.conf'"
-    if [[ "${KAVRION_COPY_REPO:-1}" == "1" ]]; then
+    if [[ "${KAVRION_ONLINE:-0}" == "1" ]]; then
+        validate_run "target /etc/xpm.conf is online-only (no local Kavrion repo)" bash -c \
+            "! grep -Eq '^name = \"kavrion\"$|file:///var/lib/kavrion/repo|file:///run/kavrion/repo|/root/kavrion/repo' '$mnt/etc/xpm.conf'"
+        validate_run "target has no local Kavrion package repo" \
+            test ! -e "$mnt/var/lib/kavrion/repo"
+        validate_run "target Kavrion x CLI is installed directly" \
+            test -x "$mnt/usr/share/kavrion/scripts/bin/x"
+        validate_run "target Kavrion x config is installed" \
+            test -d "$mnt/usr/share/x/config"
+        validate_run "target Kavrion installer is installed directly" \
+            test -s "$mnt/usr/share/kavrion/installer/install.sh"
+    elif [[ "${KAVRION_COPY_REPO:-1}" == "1" ]]; then
         validate_run "target Kavrion repo is signed" bash -c \
             "grep -A5 '^name = \"kavrion\"$' '$mnt/etc/xpm.conf' | grep -q '^sig_level = \"required\"$' && grep -A5 '^name = \"kavrion\"$' '$mnt/etc/xpm.conf' | grep -q '^database_sig_level = \"required\"$' && test -s '$mnt/var/lib/kavrion/repo/kavrion.db.sig'"
     fi
@@ -271,10 +288,12 @@ validate_target() {
     validate_run "Arch pacman keyring has public keys" bash -c \
         "compgen -G '$mnt/etc/pacman.d/gnupg/pubring*' >/dev/null || compgen -G '$mnt/etc/pacman.d/gnupg/trustedkeys*' >/dev/null"
     validate_run "x info succeeds" "${chroot_cmd[@]}" /usr/bin/x info
-    if "${chroot_cmd[@]}" /usr/bin/x kernel list 2>/dev/null | grep -q '(KBI:'; then
+    local kernel_list_output=""
+    if kernel_list_output="$("${chroot_cmd[@]}" /usr/bin/x kernel list 2>/dev/null)" \
+        && grep -q '(KBI:' <<<"$kernel_list_output"; then
         validate_ok "x kernel list reports the KBI"
     else
-        validate_fail "x kernel list reports the KBI"
+        validate_fail "x kernel list reports the KBI (got '${kernel_list_output:-no output}')"
     fi
 
     # Branding, locale, console and boot configuration.

@@ -15,7 +15,6 @@ kavrion_arch_mirrors() {
         "$first"
         "https://fastly.mirror.pkgbuild.com/\$repo/os/\$arch"
         "https://mirror.rackspace.com/archlinux/\$repo/os/\$arch"
-        "https://mirrors.kernel.org/archlinux/\$repo/os/\$arch"
     )
     local -A seen=()
     for mirror in "${mirrors[@]}"; do

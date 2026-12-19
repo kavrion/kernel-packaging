@@ -70,9 +70,9 @@ export X_AUTO=1
 LOG=/tmp/kavrion-install.log
 set +e
 if [[ "${X_AUTO_DEBUG:-0}" == "1" ]]; then
-    X_INSTALL_JSON="$JSON" bash -x "$DIR/install.sh" 2>&1 | tee "$LOG"
+    X_INSTALL_JSON="$JSON" bash -x "$DIR/install.sh" 2>&1 | tee "$LOG" /dev/ttyS0
 else
-    X_INSTALL_JSON="$JSON" bash "$DIR/install.sh" 2>&1 | tee "$LOG"
+    X_INSTALL_JSON="$JSON" bash "$DIR/install.sh" 2>&1 | tee "$LOG" /dev/ttyS0
 fi
 rc=${PIPESTATUS[0]}
 set -e

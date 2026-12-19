@@ -2,23 +2,29 @@
 set -Eeuo pipefail
 umask 022
 
-# Kavrion installer: partitions (GPT ESP + ext4 root), installs the system with
-# xpm from Arch repositories plus the local Kavrion repository (built with
-# xpkg), configures users and boot (systemd-boot + Kavrion Boot Image) and runs
-# the Kavrion provisioning scripts.
+# Kavrion installer: partitions (GPT ESP + ext4 root), installs Arch userland
+# packages online with xpm (official mirrors + AUR via xpm-aur), installs the
+# Kavrion kernel/scripts/tools directly from the live medium, configures users
+# and boot (systemd-boot + Kavrion Boot Image) and runs the provisioning CLI.
+#
+# Online mode is the default for the Kavrion ISO: no local package repository
+# or bundled .xp packages are required or embedded.
 #
 #   X_INSTALL_JSON  config path (default /tmp/x-install.json)
 #   X_DRY=1         validate and print the plan only
 #   X_AUTO=1        unattended mode (autoinstall.sh)
-#   KAVRION_REPO_DIR  local signed Kavrion repository (default /run/kavrion/repo)
-#   KAVRION_ARCH_REPO_URL  file:///https:// Arch repository URL (offline/tests)
-#   KAVRION_REPO_PUBLIC_KEY  public key for the signed Kavrion repository
+#   KAVRION_ONLINE  1/0/auto (auto when direct kernel assets are present)
+#   KAVRION_KERNEL_DIR  direct kernel assets (default /usr/share/kavrion/kernel)
+#   KAVRION_ARCH_REPO_URL  optional custom Arch repository URL (tests/offline)
 #   KAVRION_OFFLINE=1 skip the online network check
 #   KAVRION_ENABLE_NETWORKMANAGER=0|1 override NetworkManager enablement
 #     (default: enabled; the JSON "networkmanager" field also selects it)
+#   KAVRION_REPO_DIR  legacy local signed Kavrion repository (not used online)
+#   KAVRION_REPO_PUBLIC_KEY  public key for a legacy signed Kavrion repository
 #
-# Signature verification is required for the Kavrion repository and official
-# Arch packages; there is no insecure/unverified fallback.
+# Signature verification is required for official Arch packages and, when a
+# legacy local repository is configured, for that repository too. There is no
+# insecure/unverified fallback.
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$DIR/ui.sh"
@@ -31,15 +37,6 @@ export INSTALLER_DIR="$DIR"
 
 JSON="${X_INSTALL_JSON:-/tmp/x-install.json}"
 DRY="${X_DRY:-0}"
-if [[ -z "${KAVRION_REPO_DIR:-}" ]]; then
-    for candidate in /run/kavrion/repo /root/kavrion/repo /usr/share/kavrion/repo /var/lib/kavrion/repo; do
-        if [[ -d "$candidate" && -f "$candidate/kavrion.db" ]]; then
-            KAVRION_REPO_DIR="$candidate"
-            break
-        fi
-    done
-    KAVRION_REPO_DIR="${KAVRION_REPO_DIR:-/run/kavrion/repo}"
-fi
 MNT=/mnt
 LOG="${X_INSTALL_LOG:-/tmp/kavrion-install.log}"
 PSEUDO_MOUNTED=0
@@ -50,6 +47,60 @@ log() { printf '\033[1;34m::\033[0m %s\n' "$*" | tee -a "$LOG" >&2; }
 ok() { printf 'ok: %s\n' "$*" | tee -a "$LOG" >&2; }
 warn() { printf 'warning: %s\n' "$*" | tee -a "$LOG" >&2; }
 die() { printf 'error: %s\n' "$*" | tee -a "$LOG" >&2; exit 1; }
+
+target_systemctl() {
+    systemctl --root="$MNT" "$@"
+}
+
+online_kernel_dir() {
+    local root="${KAVRION_KERNEL_DIR:-/usr/share/kavrion/kernel}"
+    local dir=""
+    if [[ -L "$root/current" ]]; then
+        dir="$(readlink -f "$root/current" 2>/dev/null || true)"
+    elif [[ -d "$root/current" ]]; then
+        dir="$root/current"
+    fi
+    if [[ -n "$dir" && -s "$dir/kernel.efi" && -s "$dir/initramfs.cpio" ]]; then
+        printf '%s\n' "$dir"
+        return 0
+    fi
+    dir="$(find "$root" -mindepth 1 -maxdepth 1 -type d -name '*-kavrion' -print -quit 2>/dev/null || true)"
+    if [[ -n "$dir" && -s "$dir/kernel.efi" && -s "$dir/initramfs.cpio" ]]; then
+        printf '%s\n' "$dir"
+        return 0
+    fi
+    return 1
+}
+
+KAVRION_KERNEL_DIR="${KAVRION_KERNEL_DIR:-/usr/share/kavrion/kernel}"
+KAVRION_SCRIPTS_DIR="${KAVRION_SCRIPTS_DIR:-/usr/share/kavrion/scripts}"
+KAVRION_X_CONFIG_DIR="${KAVRION_X_CONFIG_DIR:-/usr/share/x/config}"
+case "${KAVRION_ONLINE:-auto}" in
+    1|yes|true|on) KAVRION_ONLINE=1 ;;
+    0|no|false|off) KAVRION_ONLINE=0 ;;
+    auto|"")
+        if online_kernel_dir >/dev/null 2>&1; then
+            KAVRION_ONLINE=1
+        else
+            KAVRION_ONLINE=0
+        fi
+        ;;
+    *) die "invalid KAVRION_ONLINE value '${KAVRION_ONLINE}' (use 1, 0 or auto)" ;;
+esac
+if [[ "$KAVRION_ONLINE" == "1" ]]; then
+    KAVRION_REPO_DIR=""
+else
+    if [[ -z "${KAVRION_REPO_DIR:-}" ]]; then
+        for candidate in /run/kavrion/repo /root/kavrion/repo /usr/share/kavrion/repo /var/lib/kavrion/repo; do
+            if [[ -d "$candidate" && -f "$candidate/kavrion.db" ]]; then
+                KAVRION_REPO_DIR="$candidate"
+                break
+            fi
+        done
+        KAVRION_REPO_DIR="${KAVRION_REPO_DIR:-/run/kavrion/repo}"
+    fi
+fi
+export KAVRION_ONLINE
 
 jget() {
     if command -v jq >/dev/null 2>&1; then
@@ -133,8 +184,14 @@ if [[ "$DRY" == "1" ]]; then
     else
         echo "  network:    NetworkManager masked"
     fi
-    echo "  package:    xpm (Arch mirrors + signed Kavrion repo $KAVRION_REPO_DIR)"
-    echo "  signatures: required (Kavrion repo + Arch packages)"
+    if [[ "$KAVRION_ONLINE" == "1" ]]; then
+        echo "  package:    xpm (Arch mirrors online; direct Kavrion kernel/scripts/tools)"
+        echo "  signatures: required (Arch packages)"
+        echo "  kernel src: direct live assets (no local package repo)"
+    else
+        echo "  package:    xpm (Arch mirrors + signed Kavrion repo $KAVRION_REPO_DIR)"
+        echo "  signatures: required (Kavrion repo + Arch packages)"
+    fi
     echo "  tools:      xpm xpkg xpm-aur"
     echo "  aur tools:  ${AUR_XFETCH:-none} ${AUR_XTOP:-none} (mode: ${AUR_TOOLS,,})"
     echo "  kernel:     $KERNEL (systemd-boot + KBI)"
@@ -150,8 +207,17 @@ if [[ "$DISK" =~ ^/dev/(fd|sr|loop|zram|ram|dm-) ]]; then
 fi
 [[ -d /sys/firmware/efi ]] || die "Kavrion boots through UEFI only; boot the installer in UEFI mode"
 command -v "$XPM_BIN" >/dev/null 2>&1 || die "xpm is not available in the live environment"
-[[ -d "$KAVRION_REPO_DIR" && -f "$KAVRION_REPO_DIR/kavrion.db" ]] || \
-    die "missing local Kavrion repository at $KAVRION_REPO_DIR (kavrion.db)"
+if [[ "$KAVRION_ONLINE" == "1" ]]; then
+    online_kernel_dir >/dev/null || die "missing direct Kavrion kernel assets under $KAVRION_KERNEL_DIR (kernel.efi + initramfs.cpio)"
+    [[ -d "$KAVRION_SCRIPTS_DIR" ]] || die "missing Kavrion scripts directory $KAVRION_SCRIPTS_DIR"
+    [[ -f "$KAVRION_SCRIPTS_DIR/bin/x" ]] || die "missing Kavrion x CLI under $KAVRION_SCRIPTS_DIR/bin"
+    [[ -d "$KAVRION_SCRIPTS_DIR/config" ]] || die "missing Kavrion config under $KAVRION_SCRIPTS_DIR/config"
+    command -v xpkg >/dev/null 2>&1 || die "xpkg is not available in the live environment"
+    command -v xpm-aur >/dev/null 2>&1 || die "xpm-aur is not available in the live environment"
+else
+    [[ -d "$KAVRION_REPO_DIR" && -f "$KAVRION_REPO_DIR/kavrion.db" ]] || \
+        die "missing local Kavrion repository at $KAVRION_REPO_DIR (kavrion.db)"
+fi
 command -v sgdisk >/dev/null 2>&1 || die "sgdisk (gptfdisk) is not available in the live environment"
 command -v mkfs.vfat >/dev/null 2>&1 || die "mkfs.vfat (dosfstools) is not available in the live environment"
 command -v mkfs.ext4 >/dev/null 2>&1 || die "mkfs.ext4 (e2fsprogs) is not available in the live environment"
@@ -163,6 +229,7 @@ command -v objdump >/dev/null 2>&1 || die "objdump (binutils) is not available i
 # level is required and there is no insecure fallback.
 preflight_kavrion_repo() {
     local repo="$KAVRION_REPO_DIR" key="" candidate
+    [[ "$KAVRION_ONLINE" != "1" ]] || return 0
     [[ -f "$repo/kavrion.db" ]] || die "missing local Kavrion repository at $repo (kavrion.db)"
     if [[ -n "${KAVRION_REPO_PUBLIC_KEY:-}" ]]; then
         key="$KAVRION_REPO_PUBLIC_KEY"
@@ -184,7 +251,9 @@ preflight_kavrion_repo() {
         [[ -s "$pkg.sig" ]] || die "packages in the Kavrion repository are not signed: missing ${pkg##*/}.sig"
     done
 }
-preflight_kavrion_repo
+if [[ "$KAVRION_ONLINE" != "1" ]]; then
+    preflight_kavrion_repo
+fi
 
 partdev() {
     local name="${1##*/}"
@@ -235,7 +304,8 @@ bind_pseudo() {
     mount --rbind /dev "$MNT/dev"
     mount --rbind /proc "$MNT/proc"
     mount --rbind /sys "$MNT/sys"
-    mount --rbind /run "$MNT/run"
+    # Do not bind the live /run: systemd generators/masks from the live
+    # medium must never leak into target systemctl --root operations.
 }
 
 unbind_pseudo() {
@@ -311,6 +381,18 @@ repo_public_key() {
     return 1
 }
 
+import_arch_keyring() {
+    local dest="$1"
+    local arch_key="/usr/share/pacman/keyrings/archlinux.gpg"
+    local arch_trust="/usr/share/pacman/keyrings/archlinux-trusted"
+    [[ -f "$arch_key" ]] || return 1
+    gpg --batch --yes --no-tty --homedir "$dest" --import "$arch_key" >/dev/null 2>&1 || return 1
+    if [[ -f "$arch_trust" ]]; then
+        gpg --batch --yes --no-tty --homedir "$dest" --import-ownertrust "$arch_trust" >/dev/null 2>&1 || true
+    fi
+    return 0
+}
+
 prepare_keyrings() {
     local mnt="$1"
     local xpm_gpg="$mnt/etc/xpm/gnupg"
@@ -321,6 +403,9 @@ prepare_keyrings() {
     # Arch keyring for official package verification (new xpm uses it as a
     # secondary trust store and rotates it into /etc/xpm/gnupg on sync).
     if ! copy_keyring_public /etc/pacman.d/gnupg "$pac_gpg"; then
+        import_arch_keyring "$pac_gpg" || true
+    fi
+    if ! keyring_has_public "$pac_gpg"; then
         if command -v pacman-key >/dev/null 2>&1; then
             pacman-key --gpgdir "$pac_gpg" --init >/dev/null 2>&1 || true
             pacman-key --gpgdir "$pac_gpg" --populate archlinux >/dev/null 2>&1 || true
@@ -336,11 +421,14 @@ prepare_keyrings() {
     fi
     import_public_certs /etc/pacman.d/gnupg "$xpm_gpg" || true
     import_public_certs "$pac_gpg" "$xpm_gpg" || true
+    import_arch_keyring "$xpm_gpg" || true
 
-    key="$(repo_public_key)" || die "signed Kavrion repository requires its public key at $KAVRION_REPO_DIR/kavrion.pub (or set KAVRION_REPO_PUBLIC_KEY)"
-    [[ -s "$key" ]] || die "Kavrion repository public key is missing or empty: $key"
-    gpg --batch --no-tty --homedir "$xpm_gpg" --import "$key" >/dev/null 2>&1 || \
-        die "failed to import Kavrion repository public key $key into $xpm_gpg"
+    if [[ "${KAVRION_ONLINE:-0}" != "1" ]]; then
+        key="$(repo_public_key)" || die "signed Kavrion repository requires its public key at $KAVRION_REPO_DIR/kavrion.pub (or set KAVRION_REPO_PUBLIC_KEY)"
+        [[ -s "$key" ]] || die "Kavrion repository public key is missing or empty: $key"
+        gpg --batch --no-tty --homedir "$xpm_gpg" --import "$key" >/dev/null 2>&1 || \
+            die "failed to import Kavrion repository public key $key into $xpm_gpg"
+    fi
     keyring_has_public "$xpm_gpg" || die "xpm keyring at $xpm_gpg has no public keyring after import"
     # Do not leave a live gpg-agent/keyboxd attached to the target mount.
     gpgconf --homedir "$xpm_gpg" --kill all >/dev/null 2>&1 || true
@@ -359,6 +447,25 @@ refresh_target_keyring() {
         fi
     fi
     gpgconf --homedir "$mnt/etc/xpm/gnupg" --kill all >/dev/null 2>&1 || true
+    gpgconf --homedir "$mnt/etc/pacman.d/gnupg" --kill all >/dev/null 2>&1 || true
+}
+
+stop_target_processes() {
+    # A lingering gpg-agent/chroot helper with cwd or root under the target
+    # keeps the mount busy after validation; clean up only processes clearly
+    # attached to the target tree.
+    local proc pid link
+    for proc in /proc/[0-9]*; do
+        pid="${proc##*/}"
+        [[ "$pid" == "1" || "$pid" == "$$" || "$pid" == "$PPID" ]] && continue
+        for link in root cwd; do
+            if readlink "$proc/$link" 2>/dev/null | grep -Fq -- "$MNT/"; then
+                kill -TERM "$pid" 2>/dev/null || true
+                break
+            fi
+        done
+    done
+    sleep 0.2
 }
 
 xpm_install() {
@@ -454,7 +561,186 @@ prepare_disk() {
     mount "$EFI" "$MNT/boot"
 }
 
+install_online_direct_assets() {
+    local mnt="$1"
+    local kdir_src kdir_base kdir_dest tool tool_path
+    local policy_src="/usr/share/kavrion/kernel-policy/policy.toml"
+    local src_scripts="${KAVRION_SCRIPTS_DIR:-/usr/share/kavrion/scripts}"
+    local src_config="${KAVRION_X_CONFIG_DIR:-/usr/share/x/config}"
+
+    install -d -m 0755 \
+        "$mnt/usr/bin" \
+        "$mnt/usr/share/kavrion/scripts" \
+        "$mnt/usr/share/kavrion/installer" \
+        "$mnt/usr/share/x/config" \
+        "$mnt/usr/share/kavrion/kernel-policy" \
+        "$mnt/usr/lib/kavrion/kernel-policy" \
+        "$mnt/usr/lib/kavrion/kernel" \
+        "$mnt/etc/kavrion"
+
+    for tool in xpm xpkg xpm-aur; do
+        tool_path="$(command -v "$tool" 2>/dev/null || true)"
+        [[ -n "$tool_path" && -x "$tool_path" ]] || die "$tool is not available in the live environment"
+        install -m 0755 "$tool_path" "$mnt/usr/bin/$tool"
+    done
+
+    [[ -d "$src_scripts" ]] || die "missing live Kavrion scripts directory $src_scripts"
+    cp -a "$src_scripts/." "$mnt/usr/share/kavrion/scripts/"
+    cp -a "$DIR/." "$mnt/usr/share/kavrion/installer/"
+    if [[ -d "$src_config" ]]; then
+        cp -a "$src_config/." "$mnt/usr/share/x/config/"
+    elif [[ -d "$src_scripts/config" ]]; then
+        cp -a "$src_scripts/config/." "$mnt/usr/share/x/config/"
+    else
+        die "missing Kavrion x config directory (expected $src_config or $src_scripts/config)"
+    fi
+    find "$mnt/usr/share/kavrion/scripts" "$mnt/usr/share/kavrion/installer" \
+        -type f \( -name '*.sh' -o -name 'x' -o -name 'xinstall' \) \
+        -exec chmod 0755 {} +
+    ln -sfn /usr/share/kavrion/scripts/bin/x "$mnt/usr/bin/x"
+    ln -sfn /usr/share/kavrion/installer/xinstall "$mnt/usr/bin/xinstall"
+
+    if [[ -f "$policy_src" ]]; then
+        install -m 0644 "$policy_src" "$mnt/usr/share/kavrion/kernel-policy/policy.toml"
+    elif [[ -f "$DIR/../policy/policy.toml" ]]; then
+        install -m 0644 "$DIR/../policy/policy.toml" "$mnt/usr/share/kavrion/kernel-policy/policy.toml"
+    else
+        die "missing Kavrion kernel policy.toml in the live environment"
+    fi
+    printf 'schema=1\npolicy=policy.toml\n' > "$mnt/usr/lib/kavrion/kernel-policy/schema.txt"
+    if [[ -f /usr/lib/kavrion/kernel-policy/README ]]; then
+        install -m 0644 /usr/lib/kavrion/kernel-policy/README "$mnt/usr/lib/kavrion/kernel-policy/README"
+    else
+        printf 'Kavrion kernel policy (data only).\n' > "$mnt/usr/lib/kavrion/kernel-policy/README"
+    fi
+    chmod 0644 "$mnt/usr/lib/kavrion/kernel-policy/schema.txt" "$mnt/usr/lib/kavrion/kernel-policy/README"
+    printf 'kavrion\n' > "$mnt/etc/kavrion/profile"
+
+    kdir_src="$(online_kernel_dir)" || die "missing direct Kavrion kernel assets under $KAVRION_KERNEL_DIR"
+    kdir_base="$(basename "$kdir_src")"
+    kdir_dest="$mnt/usr/lib/kavrion/kernel/$kdir_base"
+    mkdir -p "$kdir_dest"
+    cp -a "$kdir_src/." "$kdir_dest/"
+    [[ -s "$kdir_dest/kernel.efi" && -s "$kdir_dest/initramfs.cpio" ]] || \
+        die "direct Kavrion kernel assets are incomplete under $kdir_src"
+    [[ -f "$kdir_dest/version" ]] || printf '%s\n' "${kdir_base%-kavrion}" > "$kdir_dest/version"
+    [[ -f "$kdir_dest/pkgbase" ]] || printf 'kavrion-kernel\n' > "$kdir_dest/pkgbase"
+    [[ -f "$kdir_dest/abi" ]] || printf '1\n' > "$kdir_dest/abi"
+    [[ -f "$kdir_dest/arch" ]] || printf 'x86_64\n' > "$kdir_dest/arch"
+    [[ -f "$kdir_dest/module-abi" ]] || printf 'KMA 1\n' > "$kdir_dest/module-abi"
+    chmod 0644 "$kdir_dest/kernel.efi" "$kdir_dest/initramfs.cpio" \
+        "$kdir_dest/version" "$kdir_dest/pkgbase" "$kdir_dest/abi" \
+        "$kdir_dest/arch" "$kdir_dest/module-abi"
+    ln -sfn "$kdir_base" "$mnt/usr/lib/kavrion/kernel/current"
+    log "installed direct Kavrion assets: kernel=$kdir_base scripts+installer+xpm/xpkg/xpm-aur (no local package repo)"
+}
+
+finalize_installed_packages() {
+    local mnt="$1"
+    refresh_target_keyring "$mnt"
+    rm -f "$mnt/var/lib/xpm/transaction.lock" 2>/dev/null || true
+    arch-chroot "$mnt" ldconfig
+    arch-chroot "$mnt" systemd-sysusers
+    arch-chroot "$mnt" systemd-tmpfiles --create
+    arch-chroot "$mnt" systemd-machine-id-setup
+    arch-chroot "$mnt" systemd-hwdb update
+    if [[ "$DESKTOP" != "none" || "$PROFILE" == "full" ]]; then
+        if ! arch-chroot "$mnt" bash -c '
+            if command -v glib-compile-schemas >/dev/null 2>&1 && [ -d /usr/share/glib-2.0/schemas ]; then
+                glib-compile-schemas /usr/share/glib-2.0/schemas || exit 1
+            fi
+            if command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -d /usr/share/icons/hicolor ]; then
+                gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+            fi
+            if command -v update-desktop-database >/dev/null 2>&1 && [ -d /usr/share/applications ]; then
+                update-desktop-database -q /usr/share/applications || true
+            fi
+            if command -v update-mime-database >/dev/null 2>&1 && [ -d /usr/share/mime ]; then
+                update-mime-database /usr/share/mime || true
+            fi
+            if command -v gdk-pixbuf-query-loaders >/dev/null 2>&1; then
+                gdk-pixbuf-query-loaders --update-cache || true
+            fi
+            if command -v fc-cache >/dev/null 2>&1; then
+                fc-cache -f || true
+            fi
+        '; then
+            warn "desktop cache finalizers failed in the target"
+        fi
+    fi
+    if [[ ! -s "$mnt/etc/udev/hwdb.bin" ]]; then
+        [[ -s "$mnt/usr/lib/udev/hwdb.bin" ]] || die "systemd-hwdb update produced no hwdb.bin"
+        install -Dm644 "$mnt/usr/lib/udev/hwdb.bin" "$mnt/etc/udev/hwdb.bin"
+    fi
+    target_systemctl mask systemd-hwdb-update.service >/dev/null
+    arch-chroot "$mnt" journalctl --update-catalog >/dev/null
+    if arch-chroot "$mnt" test -x /usr/bin/update-ca-trust; then
+        arch-chroot "$mnt" update-ca-trust
+    fi
+}
+
+install_packages_online() {
+    XPM_CONF=/tmp/kavrion-xpm.conf
+    XPM_CACHE="${X_XPM_CACHE:-$MNT/var/cache/xpm/pkg}"
+    mkdir -p "$XPM_CACHE" "$MNT/var/lib/xpm" "$MNT/etc/xpm/gnupg" "$MNT/var/log"
+    prepare_keyrings "$MNT"
+    kavrion_write_xpm_conf "$XPM_CONF" "$MNT" "" "${KAVRION_ARCH_REPO_URL:-}"
+
+    bind_pseudo
+    echo "== xpm sync (official Arch repositories online)" | tee -a "$LOG"
+    XPM_KAVRION=0 "$XPM_BIN" --config "$XPM_CONF" --no-confirm --no-color \
+        --scriptlets=skip --no-alpm-hooks sync || die "xpm sync failed (online Arch repositories)"
+    xpm_install skip filesystem bash
+    xpm_install skip archlinux-keyring
+    if [[ -f "$MNT/usr/share/pacman/keyrings/archlinux.gpg" ]]; then
+        gpg --batch --no-tty --homedir "$MNT/etc/xpm/gnupg" \
+            --import "$MNT/usr/share/pacman/keyrings/archlinux.gpg" >/dev/null 2>&1 || \
+            die "could not import the installed archlinux-keyring into /etc/xpm/gnupg"
+    fi
+    xpm_install auto base
+    install_online_direct_assets "$MNT"
+
+    local -a lists=("$DIR/packages/core.x86_64")
+    if [[ "$PROFILE" == "full" ]]; then
+        lists+=("$DIR/packages/full.x86_64")
+    fi
+    if [[ "$DESKTOP" != "none" ]]; then
+        lists+=("$DIR/packages/desktop-$DESKTOP.x86_64")
+    fi
+    if [[ "$VIRT" == "yes" ]]; then
+        lists+=("$DIR/packages/virtualization.x86_64")
+    fi
+    local -a pkgs=()
+    local f aur_list
+    for f in "${lists[@]}"; do
+        [[ -f "$f" ]] || die "missing package list $f"
+        mapfile -t -O "${#pkgs[@]}" pkgs < <(kavrion_read_package_list "$f")
+    done
+    for f in "${lists[@]}"; do
+        aur_list="${f%.x86_64}.aur"
+        [[ -f "$aur_list" ]] || continue
+        mapfile -t -O "${#AUR_PACKAGES[@]}" AUR_PACKAGES < <(kavrion_read_package_list "$aur_list")
+    done
+    mapfile -t pkgs < <(printf '%s\n' "${pkgs[@]}" | awk 'NF && !seen[$0]++')
+    mapfile -t AUR_PACKAGES < <(printf '%s\n' "${AUR_PACKAGES[@]}" | awk 'NF && !seen[$0]++')
+    if (( ${#pkgs[@]} > 0 )); then
+        echo "== xpm install profile packages (${#pkgs[@]})" | tee -a "$LOG"
+        xpm_install auto "${pkgs[@]}"
+    fi
+
+    finalize_installed_packages "$MNT"
+
+    # Online mode persists no local Kavrion package repository: the target
+    # keeps official Arch repositories and installs/updates from the network.
+    kavrion_write_xpm_conf /tmp/kavrion-target-xpm.conf "/" "" ""
+    install -Dm644 /tmp/kavrion-target-xpm.conf "$MNT/etc/xpm.conf"
+}
+
 install_packages() {
+    if [[ "${KAVRION_ONLINE:-0}" == "1" ]]; then
+        install_packages_online
+        return 0
+    fi
     local repo_url="file://${KAVRION_REPO_DIR}"
     XPM_CONF=/tmp/kavrion-xpm.conf
     XPM_CACHE="${X_XPM_CACHE:-$MNT/var/cache/xpm/pkg}"
@@ -565,7 +851,7 @@ install_packages() {
         [[ -s "$MNT/usr/lib/udev/hwdb.bin" ]] || die "systemd-hwdb update produced no hwdb.bin"
         install -Dm644 "$MNT/usr/lib/udev/hwdb.bin" "$MNT/etc/udev/hwdb.bin"
     fi
-    arch-chroot "$MNT" systemctl mask systemd-hwdb-update.service >/dev/null
+    target_systemctl mask systemd-hwdb-update.service >/dev/null
     arch-chroot "$MNT" journalctl --update-catalog >/dev/null
     if arch-chroot "$MNT" test -x /usr/bin/update-ca-trust; then
         arch-chroot "$MNT" update-ca-trust
@@ -698,7 +984,7 @@ EOF
     fi
 
     rm -f "$MNT/usr/lib/systemd/system-environment-generators/10-arch"
-    arch-chroot "$MNT" systemctl mask archlinux-keyring-wkd-sync.timer >/dev/null
+    target_systemctl mask archlinux-keyring-wkd-sync.timer >/dev/null
     brand_systemd_binary
     mkdir -p "$MNT/etc/NetworkManager/conf.d"
     cat > "$MNT/etc/NetworkManager/conf.d/10-kavrion-dns.conf" <<'EOF'
@@ -717,25 +1003,27 @@ EOF
     if [[ "$ENABLE_NM" == "1" ]]; then
         arch-chroot "$MNT" test -f /usr/lib/systemd/system/NetworkManager.service || \
             die "NetworkManager package is not installed"
-        arch-chroot "$MNT" systemctl unmask NetworkManager.service >/dev/null 2>&1 || true
-        arch-chroot "$MNT" systemctl enable NetworkManager.service >/dev/null
+        target_systemctl unmask NetworkManager.service >/dev/null 2>&1 || true
+        target_systemctl enable NetworkManager.service >/dev/null || \
+            die "could not enable NetworkManager.service in the target"
         # NetworkManager owns resolv.conf at runtime (dns=default,
         # rc-manager=file); never leave a live-medium nameserver behind.
         rm -f "$MNT/etc/resolv.conf"
     else
-        arch-chroot "$MNT" systemctl mask NetworkManager.service \
+        target_systemctl mask NetworkManager.service \
             systemd-resolved.service systemd-networkd.service >/dev/null
     fi
-    arch-chroot "$MNT" systemctl enable getty@tty1.service >/dev/null
-    arch-chroot "$MNT" systemctl disable serial-getty@ttyS0.service >/dev/null || true
+    target_systemctl enable getty@tty1.service >/dev/null || \
+        die "could not enable getty@tty1.service in the target"
+    target_systemctl disable serial-getty@ttyS0.service >/dev/null || true
     if [[ -f "$MNT/usr/lib/systemd/user/pipewire.service" ]]; then
-        arch-chroot "$MNT" systemctl --global enable pipewire pipewire-pulse wireplumber >/dev/null
+        target_systemctl --global enable pipewire pipewire-pulse wireplumber >/dev/null
     else
         log "pipewire user units not installed; skipping global enable"
     fi
     if [[ "$DESKTOP" != "none" ]]; then
         if arch-chroot "$MNT" test -f /usr/lib/systemd/system/bluetooth.service; then
-            arch-chroot "$MNT" systemctl enable bluetooth.service >/dev/null
+            target_systemctl enable bluetooth.service >/dev/null
         fi
     fi
     if [[ "$DESKTOP" == "hyprland" ]]; then
@@ -744,8 +1032,8 @@ EOF
         # swayosd-server is not autostarted. Mask the system unit so boot has
         # no failed unit.
         if arch-chroot "$MNT" test -f /usr/lib/systemd/system/swayosd-libinput-backend.service; then
-            arch-chroot "$MNT" systemctl disable swayosd-libinput-backend.service >/dev/null 2>&1 || true
-            arch-chroot "$MNT" systemctl mask swayosd-libinput-backend.service >/dev/null
+            target_systemctl disable swayosd-libinput-backend.service >/dev/null 2>&1 || true
+            target_systemctl mask swayosd-libinput-backend.service >/dev/null
         fi
         arch-chroot "$MNT" test -s /usr/lib/systemd/user/xdg-desktop-portal.service || \
             die "xdg-desktop-portal user unit is not installed for the Hyprland desktop"
@@ -757,22 +1045,22 @@ EOF
     case "$DESKTOP" in
         hyprland|sway|niri|kde)
             if arch-chroot "$MNT" test -f /usr/lib/systemd/system/plasmalogin.service; then
-                arch-chroot "$MNT" systemctl disable plasmalogin.service >/dev/null 2>&1 || true
+                target_systemctl disable plasmalogin.service >/dev/null 2>&1 || true
             fi
             arch-chroot "$MNT" test -f /usr/lib/systemd/system/sddm.service || \
                 die "sddm is not installed for the $DESKTOP desktop"
-            arch-chroot "$MNT" systemctl enable sddm.service >/dev/null
+            target_systemctl enable sddm.service >/dev/null
             ;;
         gnome)
             arch-chroot "$MNT" test -f /usr/lib/systemd/system/gdm.service || \
                 die "gdm is not installed for the GNOME desktop"
-            arch-chroot "$MNT" systemctl enable gdm.service >/dev/null
+            target_systemctl enable gdm.service >/dev/null
             ;;
     esac
     if [[ "$VIRT" == "yes" ]]; then
         arch-chroot "$MNT" test -f /usr/lib/systemd/system/libvirtd.socket || \
             die "libvirt is not installed for the virtualization profile"
-        arch-chroot "$MNT" systemctl enable libvirtd.socket virtlogd.socket >/dev/null
+        target_systemctl enable libvirtd.socket virtlogd.socket >/dev/null
     fi
     network_persist_to_target "$MNT"
 }
@@ -810,22 +1098,34 @@ xpm_aur_cleanup_user_env() {
 
 # Runs xpm-aur as the normal target user; every transaction goes through xpm.
 xpm_aur_install_as_user() {
+    # Parallel AUR builds (Qt + Rust LTO) can exhaust small VMs/hosts; keep
+    # two jobs on normal machines and serialize under 12 GiB of RAM.
+    local -a job_args=()
+    local mem_kb=0
+    mem_kb="$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || true)"
+    if [[ "$mem_kb" =~ ^[0-9]+$ ]] && (( mem_kb < 12 * 1024 * 1024 )); then
+        job_args=(--jobs 1)
+    fi
     arch-chroot "$MNT" runuser -u "$USER" -- env \
         HOME="/home/$USER" USER="$USER" LOGNAME="$USER" \
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         XPM_ALPM_HOOKS_DIRS=/run/xpm/no-alpm-hooks \
-        /usr/bin/xpm-aur -S --aur --needed --noconfirm "$@" \
+        /usr/bin/xpm-aur -S --aur --needed --noconfirm "${job_args[@]}" "$@" \
         2>&1 | tee -a "$LOG"
     return "${PIPESTATUS[0]}"
 }
 
 aur_is_offline() {
+    [[ "${KAVRION_ONLINE:-0}" == "1" ]] && return 1
     [[ "${KAVRION_OFFLINE:-0}" == "1" || "${KAVRION_ARCH_REPO_URL:-}" == file:* ]]
 }
 
 aur_local_prebuilt_available() {
     local pkg="$1"
-    compgen -G "$KAVRION_REPO_DIR/$pkg-*.xp" >/dev/null 2>&1
+    [[ "${KAVRION_ONLINE:-0}" == "1" ]] && return 1
+    local repo="${KAVRION_REPO_DIR:-}"
+    [[ -n "$repo" && -d "$repo" ]] || return 1
+    compgen -G "$repo/$pkg-*.xp" >/dev/null 2>&1
 }
 
 install_desktop_aur_packages() {
@@ -1089,7 +1389,11 @@ install_boot() {
         cp -f "$sb" "$bootx64"
     fi
     [[ -s "$sb" && -s "$bootx64" ]] || die "systemd-boot installation is incomplete"
-    arch-chroot "$MNT" /usr/bin/x kernel sync --cmdline "$CMDLINE" || \
+    # Inside arch-chroot the mount table still shows the target at /mnt, so
+    # findmnt cannot see /boot as a vfat mountpoint. The installer already
+    # mounted and verified the vfat ESP at $MNT/boot; tell x kernel sync to
+    # trust the chroot path explicitly.
+    arch-chroot "$MNT" env X_KERNEL_ESP_IS_DIR=1 /usr/bin/x kernel sync --cmdline "$CMDLINE" || \
         die "x kernel sync failed"
     local kbi
     kbi="$(find "$MNT/boot/EFI/Linux" -maxdepth 1 -type f -name 'kavrion-*.efi' -print -quit 2>/dev/null || true)"
@@ -1117,11 +1421,16 @@ log "== validating the installed system"
 validate_target "$MNT" || die "post-install validation failed ($VALIDATION_FAILURES failed check(s)); log: $LOG"
 ok "post-install validation passed"
 
+stop_target_processes
 if ! unbind_pseudo; then
     die "failed to unmount pseudo filesystems under $MNT"
 fi
 sync
-umount -R "$MNT" || die "failed to unmount target filesystems"
+if ! umount -R "$MNT"; then
+    warn "target filesystems busy; retrying with a lazy unmount after sync"
+    sync
+    umount -Rl "$MNT" || die "failed to unmount target filesystems"
+fi
 trap - EXIT
 log "installation complete. Reboot and remove the installation medium."
 echo "KAVRION_INSTALL_DONE"

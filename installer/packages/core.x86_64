@@ -4,6 +4,7 @@
 linux-firmware
 sudo
 networkmanager
+arch-install-scripts
 iwd
 wpa_supplicant
 openssh
@@ -25,6 +26,7 @@ which
 iproute2
 pciutils
 binutils
+diffutils
 efibootmgr
 dosfstools
 e2fsprogs

@@ -1,5 +1,16 @@
 # Instalador, scripts y medio live
 
+> **Modo online del ISO (Kavrion kernel / X Linux):** el medio live de
+> producción no incluye repositorio local ni paquetes `.xp`. El ISO lleva el
+> kernel Kavrion (`kernel.efi` + `initramfs.cpio`), los scripts de
+> aprovisionamiento/instalador y los binarios `xpm`/`xpkg`/`xpm-aur` como
+> archivos directos. `xinstall` instala el userland Arch desde mirrors
+> oficiales online, instala los extras AUR con `xpm-aur`, copia esos activos
+> directos al target y deja `/etc/xpm.conf` apuntando solo a repos oficiales
+> (sin `[[repo]] kavrion` ni `/var/lib/kavrion/repo`). El ISO se construye con
+> `scripts/build-iso-online.sh` del workspace. El modo con repo local firmado
+> queda como compatibilidad histórica para pruebas.
+
 Este documento describe el port a Kavrion de los scripts de instalación y
 aprovisionamiento de X Linux/equislinux, el empaquetado con `xpkg` y la
 construcción del medio live con `xinstall`.
