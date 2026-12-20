@@ -43,10 +43,10 @@ PSEUDO_MOUNTED=0
 AUR_SUDOERS_DROPIN=""
 declare -a AUR_PACKAGES=()
 
-log() { printf '\033[1;34m::\033[0m %s\n' "$*" | tee -a "$LOG" >&2; }
-ok() { printf 'ok: %s\n' "$*" | tee -a "$LOG" >&2; }
-warn() { printf 'warning: %s\n' "$*" | tee -a "$LOG" >&2; }
-die() { printf 'error: %s\n' "$*" | tee -a "$LOG" >&2; exit 1; }
+log() { printf '\033[1;34m::\033[0m %s\n' "$*" >&2; }
+ok() { printf 'ok: %s\n' "$*" >&2; }
+warn() { printf 'warning: %s\n' "$*" >&2; }
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 target_systemctl() {
     systemctl --root="$MNT" "$@"
@@ -110,9 +110,14 @@ jget() {
     fi
 }
 
+mkdir -p "$(dirname "$LOG")" 2>/dev/null || true
+if [[ "${X_AUTO:-0}" == "1" ]]; then
+    : >> "$LOG"
+else
+    : > "$LOG"
+    exec > >(tee -a "$LOG") 2>&1
+fi
 [[ -f "$JSON" ]] || die "$JSON does not exist (run the configurator)"
-mkdir -p "$(dirname "$LOG")"
-: > "$LOG"
 
 DISK="$(jget disk)"
 HOST="$(jget hostname)"
@@ -123,6 +128,7 @@ LOCALE="$(jget locale)"; LOCALE="${LOCALE:-en_US.UTF-8}"
 KEYMAP="$(jget keyboard)"; KEYMAP="${KEYMAP:-us}"
 TIMEZONE="$(jget timezone)"; TIMEZONE="${TIMEZONE:-UTC}"
 PROFILE="$(jget profile)"; PROFILE="${PROFILE:-full}"
+EXTRA_PACKAGES="$(jget extra_packages)"
 DESKTOP="$(jget desktop)"; DESKTOP="${DESKTOP:-none}"
 BACKEND="$(jget backend)"; BACKEND="${X_INSTALL_BACKEND:-${BACKEND:-xpm}}"
 KERNEL="$(jget kernel)"; KERNEL="${KERNEL:-kavrion-kernel}"
@@ -169,6 +175,28 @@ case "$VIRT" in yes|no) ;; *) die "invalid virtualization '$VIRT'" ;; esac
 if [[ -n "$KERNEL_PARAMS" && ! "$KERNEL_PARAMS" =~ ^[A-Za-z0-9_=.,:/@%+-]+([[:space:]][A-Za-z0-9_=.,:/@%+-]+)*$ ]]; then
     die "kernel_params contains unsupported characters"
 fi
+if [[ -n "$EXTRA_PACKAGES" && ! "$EXTRA_PACKAGES" =~ ^[A-Za-z0-9][A-Za-z0-9@._+:-]*([[:space:]][A-Za-z0-9][A-Za-z0-9@._+:-]*)*$ ]]; then
+    die "extra_packages contains unsupported characters"
+fi
+declare -a EXTRA_PKGS=()
+if [[ -n "$EXTRA_PACKAGES" ]]; then
+    read -r -a EXTRA_PKGS <<< "$EXTRA_PACKAGES"
+fi
+
+required_root_gib() {
+    local gib=10
+    if [[ "$PROFILE" == "full" ]]; then
+        gib=$((gib + 5))
+    fi
+    if [[ "$DESKTOP" != "none" ]]; then
+        gib=$((gib + 15))
+    fi
+    if [[ "$VIRT" == "yes" ]]; then
+        gib=$((gib + 6))
+    fi
+    printf '%s' "$gib"
+}
+REQUIRED_ROOT_GIB="$(required_root_gib)"
 
 if [[ "$DRY" == "1" ]]; then
     echo "install plan:"
@@ -179,18 +207,20 @@ if [[ "$DRY" == "1" ]]; then
     echo "  user:       $USER"
     echo "  locale/key: $LOCALE / $KEYMAP / $TIMEZONE"
     echo "  profile:    $PROFILE  desktop: $DESKTOP  virt: $VIRT"
+    echo "  space:      ${REQUIRED_ROOT_GIB} GiB root + ${ESP_SIZE} GiB ESP"
+    [[ -n "$EXTRA_PACKAGES" ]] && echo "  extra pkgs: $EXTRA_PACKAGES"
     if [[ "$ENABLE_NM" == "1" ]]; then
         echo "  network:    NetworkManager enabled"
     else
         echo "  network:    NetworkManager masked"
     fi
     if [[ "$KAVRION_ONLINE" == "1" ]]; then
-        echo "  package:    xpm (Arch mirrors online; direct Kavrion kernel/scripts/tools)"
-        echo "  signatures: required (Arch packages)"
+        echo "  package:    xpm (online userland mirrors; direct Kavrion kernel/scripts/tools)"
+        echo "  signatures: required (userland packages)"
         echo "  kernel src: direct live assets (no local package repo)"
     else
-        echo "  package:    xpm (Arch mirrors + signed Kavrion repo $KAVRION_REPO_DIR)"
-        echo "  signatures: required (Kavrion repo + Arch packages)"
+        echo "  package:    xpm (userland mirrors + signed Kavrion repo $KAVRION_REPO_DIR)"
+        echo "  signatures: required (Kavrion repo + userland packages)"
     fi
     echo "  tools:      xpm xpkg xpm-aur"
     echo "  aur tools:  ${AUR_XFETCH:-none} ${AUR_XTOP:-none} (mode: ${AUR_TOOLS,,})"
@@ -224,6 +254,20 @@ command -v mkfs.ext4 >/dev/null 2>&1 || die "mkfs.ext4 (e2fsprogs) is not availa
 command -v gpg >/dev/null 2>&1 || die "gpg (gnupg) is not available in the live environment"
 command -v objcopy >/dev/null 2>&1 || die "objcopy (binutils) is not available in the live environment"
 command -v objdump >/dev/null 2>&1 || die "objdump (binutils) is not available in the live environment"
+
+if [[ "$MODE" == "wipe" ]]; then
+    disk_bytes="$(blockdev --getsize64 "$DISK" 2>/dev/null || true)"
+    disk_gib=0
+    if [[ "$disk_bytes" =~ ^[0-9]+$ ]]; then
+        disk_gib=$((disk_bytes / 1024 / 1024 / 1024))
+    fi
+    available_root_gib=$((disk_gib - ESP_SIZE))
+    if (( available_root_gib < REQUIRED_ROOT_GIB )); then
+        die "disk $DISK is too small: ${disk_gib} GiB total leaves ${available_root_gib} GiB for root after the ${ESP_SIZE} GiB ESP; profile='$PROFILE' desktop='$DESKTOP' virt='$VIRT' needs at least ${REQUIRED_ROOT_GIB} GiB root (use a disk of at least $((REQUIRED_ROOT_GIB + ESP_SIZE)) GiB)"
+    fi
+elif (( MIN_SIZE < REQUIRED_ROOT_GIB )); then
+    MIN_SIZE="$REQUIRED_ROOT_GIB"
+fi
 
 # Refuse unsigned repositories before touching the disk. The default signing
 # level is required and there is no insecure fallback.
@@ -285,7 +329,16 @@ cleanup() {
     fi
     unbind_pseudo || true
     if mountpoint -q "$MNT"; then
-        umount -R "$MNT" 2>/dev/null || umount -Rl "$MNT" 2>/dev/null || true
+        sync
+        local tries=0
+        while (( tries < 3 )); do
+            umount -R "$MNT" 2>/dev/null && break
+            sleep 0.2
+            tries=$((tries + 1))
+        done
+        if mountpoint -q "$MNT"; then
+            umount -Rl "$MNT" 2>/dev/null || true
+        fi
     fi
     rm -f /tmp/kavrion-xpm.conf /tmp/kavrion-target-xpm.conf 2>/dev/null || true
     if (( rc != 0 )); then
@@ -299,37 +352,75 @@ cleanup() {
 trap cleanup EXIT
 
 bind_pseudo() {
-    mkdir -p "$MNT/dev" "$MNT/dev/pts" "$MNT/proc" "$MNT/sys" "$MNT/run"
+    mkdir -p "$MNT/dev" "$MNT/dev/pts" "$MNT/dev/shm" "$MNT/proc" "$MNT/sys" "$MNT/run" "$MNT/tmp"
+    mount --make-rprivate "$MNT" 2>/dev/null || true
     PSEUDO_MOUNTED=1
-    mount --rbind /dev "$MNT/dev"
-    mount --rbind /proc "$MNT/proc"
-    mount --rbind /sys "$MNT/sys"
-    # Do not bind the live /run: systemd generators/masks from the live
-    # medium must never leak into target systemctl --root operations.
+    # Use fresh mounts instead of recursively binding live /sys: an rbind would
+    # bring the live cgroup2 mount under the target and keep /mnt busy forever.
+    mount -t proc proc "$MNT/proc" 2>/dev/null || true
+    mount -t sysfs sysfs "$MNT/sys" 2>/dev/null || true
+    mount -t devtmpfs devtmpfs "$MNT/dev" -o mode=0755,nosuid 2>/dev/null || true
+    mount -t devpts devpts "$MNT/dev/pts" -o mode=0620,gid=5,nosuid,noexec 2>/dev/null || true
+    mount -t tmpfs shm "$MNT/dev/shm" -o mode=1777,nosuid,nodev 2>/dev/null || true
+    mount -t tmpfs tmpfs "$MNT/tmp" -o mode=1777,strictatime,nodev,nosuid 2>/dev/null || true
 }
 
 unbind_pseudo() {
     [[ "$PSEUDO_MOUNTED" == "1" ]] || return 0
+    mount --make-rprivate "$MNT" 2>/dev/null || true
     local p tries failed=0
-    for p in run sys proc dev; do
+    for p in run tmp dev/shm dev/pts dev sys proc; do
         tries=0
         while mountpoint -q "$MNT/$p"; do
-            if umount -R "$MNT/$p" 2>/dev/null; then
-                break
+            if umount "$MNT/$p" 2>/dev/null; then
+                continue
             fi
             tries=$((tries + 1))
             if (( tries >= 5 )); then
-                if umount -Rl "$MNT/$p" 2>/dev/null; then
+                warn "could not cleanly unmount $MNT/$p; using lazy unmount"
+                if umount -l "$MNT/$p" 2>/dev/null; then
+                    failed=1
                     break
                 fi
                 failed=1
                 break
             fi
-            sleep 0.2
+            sleep 0.1
         done
     done
     PSEUDO_MOUNTED=0
     return "$failed"
+}
+
+target_path_in_mnt() {
+    case "${1:-}" in
+        "$MNT"|"$MNT"/*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+process_uses_target() {
+    local proc="$1" link target fd arg
+    for link in root cwd exe; do
+        target="$(readlink "$proc/$link" 2>/dev/null || true)"
+        target_path_in_mnt "$target" && return 0
+    done
+    for fd in "$proc"/fd/*; do
+        target="$(readlink "$fd" 2>/dev/null || true)"
+        target_path_in_mnt "$target" && return 0
+    done
+    if grep -qsE "(^|[[:space:]])${MNT}/" "$proc/maps" 2>/dev/null; then
+        return 0
+    fi
+    # Live helpers such as gpg-agent/scdaemon started with
+    # --homedir /mnt/... keep a Unix socket bound on the target (the socket fd
+    # resolves to socket:[inode], not a path), which keeps the mount busy.
+    local -a args=()
+    mapfile -d '' -t args < <(cat "$proc/cmdline" 2>/dev/null) || true
+    for arg in "${args[@]}"; do
+        target_path_in_mnt "${arg#--homedir=}" && return 0
+    done
+    return 1
 }
 
 copy_keyring_public() {
@@ -411,7 +502,7 @@ prepare_keyrings() {
             pacman-key --gpgdir "$pac_gpg" --populate archlinux >/dev/null 2>&1 || true
         fi
     fi
-    keyring_has_public "$pac_gpg" || die "no Arch keyring available for target $pac_gpg"
+    keyring_has_public "$pac_gpg" || die "no userland keyring available for target $pac_gpg"
 
     # Native xpm keyring: inherit the live keyring when present, otherwise
     # start from the Arch public keyring. Arch keys are merged so older xpm
@@ -432,6 +523,7 @@ prepare_keyrings() {
     keyring_has_public "$xpm_gpg" || die "xpm keyring at $xpm_gpg has no public keyring after import"
     # Do not leave a live gpg-agent/keyboxd attached to the target mount.
     gpgconf --homedir "$xpm_gpg" --kill all >/dev/null 2>&1 || true
+    gpgconf --homedir "$pac_gpg" --kill all >/dev/null 2>&1 || true
 }
 
 refresh_target_keyring() {
@@ -443,7 +535,7 @@ refresh_target_keyring() {
     fi
     if [[ -x "$mnt/usr/bin/pacman-key" && -x "$mnt/usr/bin/gpg" && -f "$keyring" ]]; then
         if ! arch-chroot "$mnt" pacman-key --gpgdir /etc/pacman.d/gnupg --populate archlinux >/dev/null 2>&1; then
-            warn "pacman-key --populate archlinux failed in the target; keeping the copied Arch keyring"
+            warn "userland keyring refresh failed in the target; keeping the copied keyring"
         fi
     fi
     gpgconf --homedir "$mnt/etc/xpm/gnupg" --kill all >/dev/null 2>&1 || true
@@ -451,21 +543,113 @@ refresh_target_keyring() {
 }
 
 stop_target_processes() {
-    # A lingering gpg-agent/chroot helper with cwd or root under the target
-    # keeps the mount busy after validation; clean up only processes clearly
-    # attached to the target tree.
-    local proc pid link
+    # A lingering gpg-agent/chroot helper with cwd, root or open files under
+    # the target keeps the mount busy after validation. Terminate only
+    # processes clearly attached to the target tree, escalating to KILL.
+    local round proc pid found
+    for round in 1 2 3 4 5; do
+        found=0
+        for proc in /proc/[0-9]*; do
+            pid="${proc##*/}"
+            [[ "$pid" == "1" || "$pid" == "$$" || "$pid" == "$PPID" ]] && continue
+            if process_uses_target "$proc"; then
+                found=1
+                if (( round <= 2 )); then
+                    kill -TERM "$pid" 2>/dev/null || true
+                else
+                    kill -KILL "$pid" 2>/dev/null || true
+                fi
+            fi
+        done
+        (( found == 0 )) && return 0
+        sleep 0.2
+    done
+}
+
+log_target_holders() {
+    local proc pid link target self_ns ns
+    self_ns="$(readlink /proc/self/ns/mnt 2>/dev/null || true)"
+    printf 'target holders for %s (self=%s parent=%s mntns=%s):\n' "$MNT" "$$" "$PPID" "$self_ns"
+    findmnt -R "$MNT" 2>/dev/null || true
+    grep -E " $MNT(/| )" /proc/self/mountinfo 2>/dev/null || true
+    grep -E " $MNT/" /proc/net/unix 2>/dev/null | head -20 || true
     for proc in /proc/[0-9]*; do
         pid="${proc##*/}"
-        [[ "$pid" == "1" || "$pid" == "$$" || "$pid" == "$PPID" ]] && continue
-        for link in root cwd; do
-            if readlink "$proc/$link" 2>/dev/null | grep -Fq -- "$MNT/"; then
-                kill -TERM "$pid" 2>/dev/null || true
-                break
+        ns="$(readlink "$proc/ns/mnt" 2>/dev/null || true)"
+        if [[ -n "$ns" && "$ns" != "$self_ns" ]] && grep -qsE " $MNT(/| )" "$proc/mountinfo" 2>/dev/null; then
+            printf '  ns pid=%s mntns=%s cmd=' "$pid" "$ns"
+            tr '\0' ' ' <"$proc/cmdline" 2>/dev/null || true
+            printf '\n'
+        fi
+        for link in root cwd exe; do
+            target="$(readlink "$proc/$link" 2>/dev/null || true)"
+            if target_path_in_mnt "$target"; then
+                printf '  pid=%s %s=%s cmd=' "$pid" "$link" "$target"
+                tr '\0' ' ' <"$proc/cmdline" 2>/dev/null || true
+                printf '\n'
+            fi
+        done
+        for link in "$proc"/fd/*; do
+            target="$(readlink "$link" 2>/dev/null || true)"
+            if target_path_in_mnt "$target"; then
+                printf '  pid=%s fd=%s %s cmd=' "$pid" "${link##*/}" "$target"
+                tr '\0' ' ' <"$proc/cmdline" 2>/dev/null || true
+                printf '\n'
             fi
         done
     done
-    sleep 0.2
+}
+
+unmount_target() {
+    local tries=0 home
+    mount --make-rprivate "$MNT" 2>/dev/null || true
+    for home in "$MNT/etc/xpm/gnupg" "$MNT/etc/pacman.d/gnupg"; do
+        if [[ -d "$home" ]]; then
+            gpgconf --homedir "$home" --kill all >/dev/null 2>&1 || true
+        fi
+    done
+    : >/tmp/kavrion-umount.err
+    while (( tries < 10 )); do
+        stop_target_processes
+        sync
+        if mountpoint -q "$MNT/boot"; then
+            umount "$MNT/boot" 2>>/tmp/kavrion-umount.err && continue
+        elif umount "$MNT" 2>>/tmp/kavrion-umount.err; then
+            rm -f /tmp/kavrion-umount.err
+            return 0
+        elif ! mountpoint -q "$MNT"; then
+            rm -f /tmp/kavrion-umount.err
+            return 0
+        fi
+        tries=$((tries + 1))
+        if (( tries == 3 || tries == 7 )); then
+            log_target_holders
+        fi
+        sleep 0.3
+    done
+    log_target_holders
+    warn "target filesystems busy ($(tr '\n' ' ' </tmp/kavrion-umount.err 2>/dev/null)); retrying with a lazy unmount after sync"
+    sync
+    if umount -Rl "$MNT" 2>>/tmp/kavrion-umount.err; then
+        rm -f /tmp/kavrion-umount.err
+        return 0
+    fi
+    return 1
+}
+
+target_free_mib() {
+    df -Pm "$MNT" 2>/dev/null | awk 'NR == 2 { print $4 }'
+}
+
+require_target_space() {
+    local need_mib="$1" what="$2" avail
+    avail="$(target_free_mib || true)"
+    if [[ "$avail" =~ ^[0-9]+$ ]] && (( avail < need_mib )); then
+        die "not enough free space on $DISK for $what: ${avail} MiB available, need at least ${need_mib} MiB (target $MNT)"
+    fi
+    if [[ "$avail" =~ ^[0-9]+$ ]]; then
+        log "free space on $MNT before $what: ${avail} MiB"
+    fi
 }
 
 xpm_install() {
@@ -496,6 +680,9 @@ prepare_disk() {
     if [[ -n "$LIVE" && "$DISK" == "$LIVE" ]]; then
         die "the selected disk contains the running live medium"
     fi
+    # Prevent target mounts from propagating into systemd service mount
+    # namespaces (which would keep /mnt busy and break clean unmounting).
+    mount --make-rprivate / 2>/dev/null || true
     if [[ "$MODE" == "dualboot" ]]; then
         local ptype
         ptype="$(blkid -p -s PTTYPE -o value "$DISK" 2>/dev/null || true)"
@@ -554,11 +741,25 @@ prepare_disk() {
         mkfs.vfat -F32 "$EFI" >/dev/null
     fi
     [[ -b "$EFI" && -b "$ROOTP" ]] || die "partition devices not found ($EFI, $ROOTP)"
-    mkfs.ext4 -F -L kavrion-root "$ROOTP" >/dev/null
+    # Kavrion's ext4 parser has no journal replay and rejects images that need
+    # recovery (INCOMPAT_RECOVER). Create the root without a journal so a clean
+    # sync/unmount always leaves a mountable filesystem.
+    mkfs.ext4 -F -L kavrion-root -O ^has_journal "$ROOTP" >/dev/null
+    if command -v dumpe2fs >/dev/null 2>&1; then
+        local root_features
+        root_features="$(dumpe2fs -h "$ROOTP" 2>/dev/null || true)"
+        if grep -Eq '(^|[[:space:]])has_journal([[:space:]]|$)' <<<"$root_features"; then
+            die "target root ext4 unexpectedly has a journal; Kavrion cannot replay it"
+        fi
+    fi
     mkdir -p "$MNT"
     mount "$ROOTP" "$MNT"
+    # Keep target mounts private: shared propagation from the live root makes
+    # recursive teardown fail with EBUSY after arch-chroot leaves mounts behind.
+    mount --make-rprivate "$MNT" 2>/dev/null || true
     mkdir -p "$MNT/boot"
     mount "$EFI" "$MNT/boot"
+    mount --make-rprivate "$MNT/boot" 2>/dev/null || true
 }
 
 install_online_direct_assets() {
@@ -687,9 +888,9 @@ install_packages_online() {
     kavrion_write_xpm_conf "$XPM_CONF" "$MNT" "" "${KAVRION_ARCH_REPO_URL:-}"
 
     bind_pseudo
-    echo "== xpm sync (official Arch repositories online)" | tee -a "$LOG"
+    echo "== xpm sync (official userland repositories online)" | tee -a "$LOG"
     XPM_KAVRION=0 "$XPM_BIN" --config "$XPM_CONF" --no-confirm --no-color \
-        --scriptlets=skip --no-alpm-hooks sync || die "xpm sync failed (online Arch repositories)"
+        --scriptlets=skip --no-alpm-hooks sync || die "xpm sync failed (online userland repositories)"
     xpm_install skip filesystem bash
     xpm_install skip archlinux-keyring
     if [[ -f "$MNT/usr/share/pacman/keyrings/archlinux.gpg" ]]; then
@@ -727,13 +928,19 @@ install_packages_online() {
         echo "== xpm install profile packages (${#pkgs[@]})" | tee -a "$LOG"
         xpm_install auto "${pkgs[@]}"
     fi
+    if (( ${#EXTRA_PKGS[@]} > 0 )); then
+        echo "== xpm install user-requested packages (${#EXTRA_PKGS[@]})" | tee -a "$LOG"
+        xpm_install auto "${EXTRA_PKGS[@]}"
+    fi
 
+    unbind_pseudo || die "failed to unmount temporary pseudo filesystems under $MNT"
     finalize_installed_packages "$MNT"
 
     # Online mode persists no local Kavrion package repository: the target
     # keeps official Arch repositories and installs/updates from the network.
     kavrion_write_xpm_conf /tmp/kavrion-target-xpm.conf "/" "" ""
     install -Dm644 /tmp/kavrion-target-xpm.conf "$MNT/etc/xpm.conf"
+    rm -rf -- "$MNT/var/cache/xpm/pkg"/* 2>/dev/null || true
 }
 
 install_packages() {
@@ -749,7 +956,7 @@ install_packages() {
     kavrion_write_xpm_conf "$XPM_CONF" "$MNT" "$repo_url" "${KAVRION_ARCH_REPO_URL:-}"
 
     bind_pseudo
-    echo "== xpm sync (Arch repositories + signed Kavrion repo)" | tee -a "$LOG"
+    echo "== xpm sync (userland repositories + signed Kavrion repo)" | tee -a "$LOG"
     XPM_KAVRION=0 "$XPM_BIN" --config "$XPM_CONF" --no-confirm --no-color \
         --scriptlets=skip --no-alpm-hooks sync
     xpm_install skip filesystem bash
@@ -809,7 +1016,12 @@ install_packages() {
         echo "== xpm install profile packages (${#pkgs[@]})" | tee -a "$LOG"
         xpm_install auto "${pkgs[@]}"
     fi
+    if (( ${#EXTRA_PKGS[@]} > 0 )); then
+        echo "== xpm install user-requested packages (${#EXTRA_PKGS[@]})" | tee -a "$LOG"
+        xpm_install auto "${EXTRA_PKGS[@]}"
+    fi
 
+    unbind_pseudo || die "failed to unmount temporary pseudo filesystems under $MNT"
     refresh_target_keyring "$MNT"
     rm -f "$MNT/var/lib/xpm/transaction.lock" 2>/dev/null || true
     arch-chroot "$MNT" ldconfig
@@ -878,27 +1090,38 @@ install_packages() {
 }
 
 brand_systemd_binary() {
-    local bin="$MNT/usr/lib/systemd/systemd"
-    local token branded escaped
-    [[ -f "$bin" ]] || die "target systemd binary is missing"
-    token="$(grep -aoE '[0-9]+(\.[0-9]+)+-[0-9]+-arch' "$bin" | head -1 || true)"
-    if [[ -z "$token" ]]; then
-        if grep -aq -- '-kavr' "$bin"; then
-            log "systemd version is already branded"
-        else
+    local main="$MNT/usr/lib/systemd/systemd"
+    local bin token branded escaped f
+    local -a bins=()
+    [[ -f "$main" ]] || die "target systemd binary is missing"
+    bins=("$main")
+    for f in "$MNT/usr/lib/systemd/systemd-udevd" \
+             "$MNT"/usr/lib/systemd/libsystemd-shared-*.so \
+             "$MNT"/usr/lib/systemd/libsystemd-core-*.so; do
+        [[ -f "$f" ]] && bins+=("$f")
+    done
+    local branded_any=0
+    for bin in "${bins[@]}"; do
+        token="$(grep -aoE '[0-9]+(\.[0-9]+)+-[0-9]+-arch' "$bin" | head -1 || true)"
+        if [[ -n "$token" ]]; then
+            branded="${token%-arch}-kavr"
+            escaped="$(printf '%s' "$token" | sed 's/[.[\*^$()+?{|]/\\&/g')"
+            sed -i "s/${escaped}/${branded}/g" "$bin"
+            grep -aq "$branded" "$bin" || die "systemd version patch did not apply in $bin ($token -> $branded)"
+            branded_any=1
+        elif ! grep -aq -- '-kavr' "$bin"; then
             die "could not find a versioned -arch token in $bin to brand"
         fi
-        sed -i 's/Detected architecture /Detected machine type /g' "$bin"
-        grep -aq 'Detected machine type' "$bin" || die "systemd machine text patch did not apply"
-        return 0
+        if [[ "$bin" == "$main" ]]; then
+            sed -i 's/Detected architecture /Detected machine type /g' "$bin"
+            grep -aq 'Detected machine type' "$bin" || die "systemd machine text patch did not apply in $bin"
+        fi
+    done
+    if (( branded_any )); then
+        log "systemd binaries branded (-arch -> -kavr)"
+    else
+        log "systemd version is already branded"
     fi
-    branded="${token%-arch}-kavr"
-    escaped="$(printf '%s' "$token" | sed 's/[.[\*^$()+?{|]/\\&/g')"
-    sed -i "s/${escaped}/${branded}/g" "$bin"
-    sed -i 's/Detected architecture /Detected machine type /g' "$bin"
-    grep -aq "$branded" "$bin" || die "systemd version patch did not apply ($token -> $branded)"
-    grep -aq 'Detected machine type' "$bin" || die "systemd machine text patch did not apply"
-    log "systemd branded: $branded"
 }
 
 configure_system() {
@@ -932,22 +1155,24 @@ EOF
     printf '%s\n' "$HOST" > "$MNT/etc/hostname"
     rm -f "$MNT/etc/os-release"
     cat > "$MNT/etc/os-release" <<'EOF'
-NAME="Kavrion"
-PRETTY_NAME="Kavrion"
-ID=kavrion
+NAME="X"
+PRETTY_NAME="X"
+ID=x
+ID_LIKE=arch
 VERSION="rolling"
 ANSI_COLOR="38;2;0;200;255"
-HOME_URL="https://kavrion.org/"
+HOME_URL="https://xscriptor.io/x"
 EOF
     cat > "$MNT/usr/lib/os-release" <<'EOF'
-NAME="Kavrion"
-PRETTY_NAME="Kavrion"
-ID=kavrion
+NAME="X"
+PRETTY_NAME="X"
+ID=x
+ID_LIKE=arch
 VERSION="rolling"
 ANSI_COLOR="38;2;0;200;255"
-HOME_URL="https://kavrion.org/"
+HOME_URL="https://xscriptor.io/x"
 EOF
-    printf 'Kavrion \\r (\\l)\n' > "$MNT/etc/issue"
+    printf 'X (Kavrion) (\\l)\n' > "$MNT/etc/issue"
     if ! grep -qE "^127\.0\.1\.1[[:space:]]+$HOST\$" "$MNT/etc/hosts" 2>/dev/null; then
         printf '127.0.1.1 %s\n' "$HOST" >> "$MNT/etc/hosts"
     fi
@@ -1061,6 +1286,10 @@ EOF
         arch-chroot "$MNT" test -f /usr/lib/systemd/system/libvirtd.socket || \
             die "libvirt is not installed for the virtualization profile"
         target_systemctl enable libvirtd.socket virtlogd.socket >/dev/null
+        mkdir -p "$MNT/etc/libvirt/qemu/networks/autostart"
+        if [[ -f "$MNT/etc/libvirt/qemu/networks/default.xml" ]]; then
+            ln -sfn ../default.xml "$MNT/etc/libvirt/qemu/networks/autostart/default.xml"
+        fi
     fi
     network_persist_to_target "$MNT"
 }
@@ -1094,6 +1323,12 @@ xpm_aur_cleanup_user_env() {
         AUR_SUDOERS_DROPIN=""
     fi
     rm -f "$MNT/var/lib/xpm/transaction.lock" 2>/dev/null || true
+}
+
+cleanup_aur_caches() {
+    rm -rf -- "$MNT/var/lib/archbuild/xpm-aur" \
+        "$MNT/home/$USER/.cache/xpm-aur" 2>/dev/null || true
+    rm -rf -- "$MNT/var/cache/xpm/pkg"/* 2>/dev/null || true
 }
 
 # Runs xpm-aur as the normal target user; every transaction goes through xpm.
@@ -1131,6 +1366,7 @@ aur_local_prebuilt_available() {
 install_desktop_aur_packages() {
     local -a aur_pkgs=("${AUR_PACKAGES[@]}")
     (( ${#aur_pkgs[@]} > 0 )) || { log "no AUR desktop packages requested"; return 0; }
+    require_target_space 8192 "desktop AUR packages"
     local -a missing=()
     local p
     for p in "${aur_pkgs[@]}"; do
@@ -1210,6 +1446,7 @@ install_desktop_aur_packages() {
 
 install_aur_tools() {
     local mode="${AUR_TOOLS,,}"
+    require_target_space 4096 "AUR tools"
     local strict=0
     if [[ "${KAVRION_AUR_TOOLS_STRICT:-0}" == "1" ]]; then
         strict=1
@@ -1233,7 +1470,7 @@ install_aur_tools() {
         return 0
     fi
     if [[ "$mode" == "auto" ]] && aur_is_offline; then
-        log "AUR tools skipped (offline/custom Arch repository); xpm-aur remains installed"
+        log "AUR tools skipped (offline/custom userland repository); xpm-aur remains installed"
         return 0
     fi
     if ! arch-chroot "$MNT" test -x /usr/bin/xpm-aur; then
@@ -1372,9 +1609,17 @@ finalize_update_state() {
 }
 
 install_boot() {
-    local boot_log=/tmp/kavrion-bootctl.log
-    if ! arch-chroot "$MNT" bootctl --esp-path=/boot install >"$boot_log" 2>&1; then
+    local boot_log=/tmp/kavrion-bootctl.log saved_fallback=""
+    if [[ "$MODE" == "dualboot" && -f "$MNT/boot/EFI/BOOT/BOOTX64.EFI" ]]; then
+        saved_fallback="$(mktemp)"
+        cp -a "$MNT/boot/EFI/BOOT/BOOTX64.EFI" "$saved_fallback"
+    fi
+    if ! arch-chroot "$MNT" bootctl --esp-path=/boot --efi-boot-option-description="X" install >"$boot_log" 2>&1; then
         warn "bootctl install failed; using explicit boot files ($(tr '\n' ' ' < "$boot_log"))"
+    fi
+    if [[ -n "$saved_fallback" ]]; then
+        cp -a "$saved_fallback" "$MNT/boot/EFI/BOOT/BOOTX64.EFI"
+        rm -f "$saved_fallback"
     fi
     local sb="$MNT/boot/EFI/systemd/systemd-bootx64.efi"
     if [[ ! -s "$sb" ]]; then
@@ -1402,6 +1647,14 @@ install_boot() {
 }
 
 log "== Kavrion installer: disk=$DISK mode=$MODE profile=$PROFILE desktop=$DESKTOP nm=$ENABLE_NM"
+if [[ "$KAVRION_ONLINE" == "1" ]]; then
+    if ! network_online; then
+        log "network dropped; reconnecting before touching $DISK"
+        if ! network_setup; then
+            die "network is required for the online install; run xinstall again when online"
+        fi
+    fi
+fi
 prepare_disk
 log "== disk ready: ESP=$EFI root=$ROOTP"
 install_packages
@@ -1411,7 +1664,8 @@ log "== desktop AUR packages via xpm-aur"
 install_desktop_aur_packages
 log "== AUR tools via xpm-aur"
 install_aur_tools
-log "== provisioning Kavrion scripts"
+cleanup_aur_caches
+log "== provisioning X scripts"
 provision_system
 log "== installing systemd-boot and Kavrion Boot Image"
 install_boot
@@ -1426,11 +1680,7 @@ if ! unbind_pseudo; then
     die "failed to unmount pseudo filesystems under $MNT"
 fi
 sync
-if ! umount -R "$MNT"; then
-    warn "target filesystems busy; retrying with a lazy unmount after sync"
-    sync
-    umount -Rl "$MNT" || die "failed to unmount target filesystems"
-fi
+unmount_target || die "failed to unmount target filesystems"
 trap - EXIT
 log "installation complete. Reboot and remove the installation medium."
 echo "KAVRION_INSTALL_DONE"

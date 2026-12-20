@@ -62,6 +62,21 @@ if command -v cc >/dev/null 2>&1 && command -v cpio >/dev/null 2>&1; then
       exit 1
     fi
   done
+  bash initramfs/build.sh "$initrd_tmp/b" >/dev/null
+  cmp "$initrd_tmp/init" "$initrd_tmp/b/init"
+  cmp "$initrd_tmp/initramfs.cpio" "$initrd_tmp/b/initramfs.cpio"
+  cpio_uid="$(dd if="$initrd_tmp/initramfs.cpio" bs=1 skip=22 count=8 status=none)"
+  cpio_gid="$(dd if="$initrd_tmp/initramfs.cpio" bs=1 skip=30 count=8 status=none)"
+  cpio_mtime="$(dd if="$initrd_tmp/initramfs.cpio" bs=1 skip=46 count=8 status=none)"
+  if [[ "$cpio_uid" != "00000000" || "$cpio_gid" != "00000000" || "$cpio_mtime" != "00000000" ]]; then
+    echo "initramfs cpio metadata must be uid/gid/mtime 0 (got $cpio_uid/$cpio_gid/$cpio_mtime)" >&2
+    exit 1
+  fi
+  init_paths="$(strings "$initrd_tmp/init")"
+  if grep -Fq -- "$PWD/initramfs" <<<"$init_paths"; then
+    echo "initramfs init embeds the build source path" >&2
+    exit 1
+  fi
   rm -rf "$initrd_tmp"
   trap - EXIT
 else

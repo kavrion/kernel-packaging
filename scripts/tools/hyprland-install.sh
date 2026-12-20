@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Non-interactive Hyprland/equisdots desktop setup for X Linux.
+# Non-interactive Hyprland/equisdots desktop setup for X.
 #
 # The desktop stack moved to the equisdots org (hyprland, shell, palettes,
 # theme-sync, davincix, timex, login) and its official installer is

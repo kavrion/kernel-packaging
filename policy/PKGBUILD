@@ -19,7 +19,7 @@ conflicts=()
 replaces=()
 options=(!strip !debug)
 source=('policy.toml')
-sha256sums=('de955909d90a9dd2f0ef6a6b75368a7e8ab2a7f3c653e1428ba65a8b0ba10357')
+sha256sums=('ec820bde9b38589345aca3993632d4da495f708dc1a915346e7343705f77e065')
 
 package() {
   install -Dm644 "$srcdir/policy.toml" \
@@ -33,7 +33,7 @@ package() {
     'xpm reads /usr/share/kavrion/kernel-policy/policy.toml, applies' \
     '/etc/kavrion/kernel-policy.d/*.toml overrides and selects the profile' \
     'from /etc/kavrion/profile (kavrion or arch-compat). Both profiles use' \
-    'the official Arch userland repositories; Arch kernels stay blocked.' \
+    'the official userland repositories; compatibility kernels stay blocked.' \
     '' \
     'ALPM hook commands for pacman/depmod/mkinitcpio/systemd-hook/dkms/dracut' \
     'are denied; scriptlets for kernels, mkinitcpio, dkms and nvidia packages' \

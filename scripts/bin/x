@@ -22,7 +22,7 @@ list_cmds() {
 }
 
 show_help() {
-    echo "x - provisioning CLI for Kavrion / X Linux"
+    echo "x - provisioning CLI for X (Kavrion)"
     echo
     echo "Usage: x <command> [arguments]"
     echo

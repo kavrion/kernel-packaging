@@ -19,8 +19,10 @@ siguiente oleada: [tpm2-diseno.md](tpm2-diseno.md).
 - `x kernel sync` construye el KBI en un temporal, lo verifica (MZ,
   subsistema EFI, sección `.kavrion` y comparación del initramfs embebido) y
   solo entonces lo instala; escribe `<ESP>/loader/entries/kavrion.conf` con
-  `efi` + `options`, conserva `kavrion.conf.bak`/`loader.conf.bak` y un KBI
-  anterior como `kavrion-previous.conf`, crea/repara `current` y normaliza
+  título `X (Kavrion <version>)`, `efi` + `options`, y un KBI anterior como
+  `kavrion-previous.conf` con `X (Kavrion previous <version>)`; `validate.sh`
+  rechaza títulos de entrada que contengan Linux o Arch. Conserva
+  `kavrion.conf.bak`/`loader.conf.bak`, crea/repara `current` y normaliza
   `loader.conf` con `default kavrion.conf` y `timeout 0`. `--stage` escribe el
   mismo árbol en `/var/lib/kavrion/boot-stage` con `PENDING`;
   `x kernel rollback [--to VERSION]` cambia `current` y la entrada por defecto
@@ -50,7 +52,7 @@ repos/kernel-packaging/sb-sign.sh keygen --dir cache/sb/keys
 - `keygen` crea el directorio con modo `0700` y las claves privadas con `0600`.
   No sobrescribe material existente sin `--force`; `--days` fija la validez.
 - Las claves generadas son **de laboratorio/desarrollo**. Nunca deben usarse en
-  producción ni en hardware real, ni commitearse. El `.gitignore` de la raíz
+  producción ni en hardware real, ni guardarse en el repositorio. El `.gitignore` de la raíz
   ignora `*.key`, pero no es la única protección: mantén las claves fuera de
   los repositorios (por ejemplo en `cache/sb/` para pruebas o en
   `/etc/kernel/secure-boot/` con permisos de root en una máquina de

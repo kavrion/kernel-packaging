@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 
-# UI for the Kavrion installer: uses gum if available and falls back to plain
-# text prompts otherwise.
+# UI for the Kavrion installer: uses gum when running on a terminal and falls
+# back to plain text prompts otherwise.
 
 have_gum() {
     [[ "${X_INSTALL_PLAIN:-0}" == "1" ]] && return 1
+    [[ -t 0 && -t 1 ]] || return 1
     command -v gum >/dev/null 2>&1
 }
 
@@ -14,7 +15,7 @@ ask_value() {
         value="$(gum input --placeholder "$prompt")" || value=""
     else
         printf '%s: ' "$prompt"
-        IFS= read -r value
+        IFS= read -r value || return 1
     fi
     printf -v "$var" '%s' "$value"
 }
@@ -25,7 +26,7 @@ ask_password() {
         value="$(gum input --password --placeholder "$prompt")" || value=""
     else
         printf '%s: ' "$prompt"
-        IFS= read -r -s value
+        IFS= read -r -s value || return 1
         printf '\n'
     fi
     printf -v "$var" '%s' "$value"
@@ -35,21 +36,36 @@ select_one() {
     local var="$1" prompt="$2"
     shift 2
     local items=("$@") value=""
+    if (( ${#items[@]} == 0 )); then
+        printf 'configurator: no choices for: %s\n' "$prompt" >&2
+        return 1
+    fi
     if have_gum; then
-        value="$(printf '%s\n' "${items[@]}" | gum choose --header "$prompt")" || value=""
-    else
-        local i
+        if value="$(printf '%s\n' "${items[@]}" | gum choose --header "$prompt")"; then
+            if [[ -n "$value" ]]; then
+                printf -v "$var" '%s' "$value"
+                return 0
+            fi
+        else
+            printf 'configurator: selection cancelled: %s\n' "$prompt" >&2
+            return 1
+        fi
+    fi
+    while [[ -z "$value" ]]; do
+        local i sel
         printf '%s\n' "$prompt"
         for i in "${!items[@]}"; do
             printf '  %d) %s\n' "$((i + 1))" "${items[$i]}"
         done
         printf 'choose (1-%d): ' "${#items[@]}"
-        IFS= read -r sel
+        IFS= read -r sel || return 1
         sel="${sel:-1}"
         if [[ "$sel" =~ ^[0-9]+$ ]] && (( sel >= 1 && sel <= ${#items[@]} )); then
             value="${items[$((sel - 1))]}"
+        else
+            printf 'invalid choice: %s\n' "$sel" >&2
         fi
-    fi
+    done
     printf -v "$var" '%s' "$value"
 }
 
@@ -67,7 +83,7 @@ confirm_yes() {
             label="y/N"
         fi
         printf '%s [%s]: ' "$prompt" "$label"
-        IFS= read -r resp
+        IFS= read -r resp || return 1
         resp="${resp:-$default}"
         [[ "$resp" =~ ^[sSyY] ]]
     fi

@@ -29,7 +29,7 @@ Kavrion kernel policy (data only).
 xpm reads /usr/share/kavrion/kernel-policy/policy.toml, applies
 /etc/kavrion/kernel-policy.d/*.toml overrides and selects the profile
 from /etc/kavrion/profile (kavrion or arch-compat). Both profiles use
-the official Arch userland repositories; Arch kernels stay blocked.
+the official userland repositories; compatibility kernels stay blocked.
 
 ALPM hook commands for pacman/depmod/mkinitcpio/systemd-hook/dkms/dracut
 are denied; scriptlets for kernels, mkinitcpio, dkms and nvidia packages

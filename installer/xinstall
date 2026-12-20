@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Kavrion live installer entry point.
+# X live installer entry point.
 
 DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 if [[ ! -f "$DIR/installer.sh" && -f /usr/share/kavrion/installer/installer.sh ]]; then

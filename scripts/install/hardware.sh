@@ -7,7 +7,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/helpers/common.sh"
 
 x_require_root
 
-log "hardware: Kavrion built-in drivers active; no Linux module or DKMS setup performed"
+log "hardware: Kavrion built-in drivers active; no external kernel module or DKMS setup performed"
 
 # Keep the pre-generated udev hardware database authoritative: the Kavrion
 # kernel cannot complete systemd-hwdb update inside systemd's timeout.

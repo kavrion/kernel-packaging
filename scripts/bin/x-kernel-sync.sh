@@ -307,7 +307,7 @@ write_boot_entry() {
     local entry="$entries/kavrion.conf"
     local previous previous_entry fallback="$entries/kavrion-previous.conf"
     local want_contents tmp loader_conf
-    want_contents="$(printf 'title   Kavrion Linux (%s)\nefi     /EFI/Linux/%s\noptions %s' \
+    want_contents="$(printf 'title   X (Kavrion %s)\nefi     /EFI/Linux/%s\noptions %s' \
         "$version" "${output##*/}" "$cmdline")"
     if [[ -f "$entry" && ! -f "$entries/kavrion.conf.bak" ]]; then
         cp -f "$entry" "$entries/kavrion.conf.bak" || return 1
@@ -329,7 +329,7 @@ write_boot_entry() {
     if previous="$(previous_kbi)"; then
         previous_entry="$(basename "$previous")"
         tmp="$(mktemp "$entries/.kavrion-fallback.XXXXXX")"
-        printf 'title   Kavrion Linux (previous %s)\nefi     /EFI/Linux/%s\noptions %s\n' \
+        printf 'title   X (Kavrion previous %s)\nefi     /EFI/Linux/%s\noptions %s\n' \
             "${previous_entry#kavrion-}" "${previous_entry}" "$cmdline" > "$tmp"
         mv -f "$tmp" "$fallback" || { rm -f "$tmp"; return 1; }
         printf 'x kernel sync: fallback boot entry: %s\n' "$fallback"
@@ -375,5 +375,5 @@ if [[ "$STAGE" -eq 1 ]]; then
     printf 'x kernel sync: staged offline boot update at %s (PENDING); apply from the live/installer with the target ESP mounted and run x kernel sync\n' "$esp"
 else
     rm -f "$(xkernel_stage_pending_file)" 2>/dev/null || true
-    printf 'x kernel sync: done; Arch kernels were not modified\n'
+    printf 'x kernel sync: done; compatibility kernels were not modified\n'
 fi

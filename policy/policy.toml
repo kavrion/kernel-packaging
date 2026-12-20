@@ -41,7 +41,7 @@ linux_headers = "deny-unless-forced"
 [[rules]]
 id = "block-arch-kernels"
 action = "block"
-reason = "Kavrion uses kavrion-kernel; install Arch kernels only with --force"
+reason = "Kavrion uses kavrion-kernel; install compatibility kernels only with --force"
 packages = [
   "linux",
   "linux-headers",
@@ -82,7 +82,7 @@ packages = [
 [[rules]]
 id = "warn-dkms"
 action = "warn"
-reason = "DKMS builds Linux modules; Kavrion uses KMA modules"
+reason = "DKMS builds external kernel modules; Kavrion uses KMA modules"
 packages = ["dkms"]
 patterns = ["*-dkms"]
 

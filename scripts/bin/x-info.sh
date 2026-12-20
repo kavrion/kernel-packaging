@@ -7,7 +7,7 @@ set -euo pipefail
 X_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$X_ROOT/install/helpers/xkernel.sh"
 
-echo "system: X Linux / Kavrion"
+echo "system: X (Kavrion)"
 if [[ -r /etc/os-release ]]; then
     # shellcheck disable=SC1091
     . /etc/os-release

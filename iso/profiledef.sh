@@ -6,7 +6,7 @@
 iso_name="kavrion"
 iso_label="KAVRION_$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y%m)"
 iso_publisher="Kavrion - X - Xscriptor <https://xscriptor.io/x>"
-iso_application="Kavrion / X Linux Live Installer"
+iso_application="X Live Installer (Kavrion kernel)"
 iso_version="$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y.%m.%d)"
 install_dir="arch"
 buildmodes=('iso')

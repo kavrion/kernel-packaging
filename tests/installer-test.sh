@@ -60,6 +60,18 @@ if command -v jq >/dev/null 2>&1; then
     check "pretty multi-line JSON config is parsed" grep -q 'hostname:   kavrion' <<< "$OUT_PRETTY"
 fi
 
+check "dry-run reports required root space" grep -q 'space:      15 GiB root + 2 GiB ESP' <<< "$OUT"
+sed 's/"encryption":"no"/"encryption":"no","extra_packages":"cowsay neovim"/' "$JSON" > "$TMP/extra.json"
+OUT_EXTRA="$(X_INSTALL_JSON="$TMP/extra.json" X_DRY=1 bash "$PKG/installer/install.sh" 2>&1)"
+check "dry-run lists user-requested extra packages" grep -q 'extra pkgs: cowsay neovim' <<< "$OUT_EXTRA"
+sed 's/"encryption":"no"/"encryption":"no","extra_packages":"bad;rm"/' "$JSON" > "$TMP/extra-bad.json"
+check "invalid extra_packages value is rejected" bash -c \
+    "! X_INSTALL_JSON='$TMP/extra-bad.json' X_DRY=1 bash '$PKG/installer/install.sh' >/dev/null 2>&1"
+check "configurator offers extra packages prompt" \
+    grep -q 'Extra packages to install now' "$PKG/installer/configurator.sh"
+check "configurator rejects a disk too small for the selected profile" \
+    grep -Fq 'disk $DISK is too small' "$PKG/installer/configurator.sh"
+
 sed 's/"backend":"xpm"/"backend":"pacman"/' "$JSON" > "$TMP/bad-backend.json"
 check "pacman backend is rejected" bash -c \
     "! X_INSTALL_JSON='$TMP/bad-backend.json' X_DRY=1 bash '$PKG/installer/install.sh' >/dev/null 2>&1"
@@ -372,8 +384,8 @@ check "hyprland autostart prefers hyprpolkitagent" \
     grep -Fq 'hyprpolkitagent' "$PKG/scripts/config/equisdots/hyprland/config/hypr/autostart.lua"
 
 # --- provisioning scripts ---------------------------------------------------
-check "post-install writes Kavrion identity without x-release-apply" \
-    grep -Fq 'Kavrion release identity written' "$PKG/scripts/install/post-install.sh"
+check "post-install writes X identity without x-release-apply" \
+    grep -Fq 'X release identity written' "$PKG/scripts/install/post-install.sh"
 check "login provisioning writes DNS drop-in and enables getty" bash -c \
     "grep -Fq '10-kavrion-dns.conf' '$PKG/scripts/install/login.sh' && grep -Fq 'getty@tty1.service' '$PKG/scripts/install/login.sh'"
 check "hardware provisioning preserves hwdb and masks the rebuild" bash -c \
@@ -410,6 +422,223 @@ check "mkarchiso ISO profile is marked legacy and points at mkxiso" bash -c \
     "grep -Fq 'LEGACY' '$PKG/iso/build-iso.sh' && grep -Fq 'mkxiso' '$PKG/iso/build-iso.sh' && grep -Fq 'LEGACY' '$PKG/iso/profiledef.sh'"
 check "legacy ISO live xpm config has no insecure signature level" bash -c \
     "! grep -Eq 'sig_level = \"never\"|database_sig_level = \"never\"|10\\.0\\.2\\.2:1819' '$PKG/iso/build-iso.sh'"
+
+
+check "installer dry-run rejects option-looking extra packages" bash -c \
+    "sed 's/\"encryption\":\"no\"/\"encryption\":\"no\",\"extra_packages\":\"-evil\"/' '$JSON' >'$TMP/extra-dash.json' && ! X_INSTALL_JSON='$TMP/extra-dash.json' X_DRY=1 bash '$PKG/installer/install.sh' >/dev/null 2>&1"
+DRY_LABELS="$(X_INSTALL_JSON="$JSON" X_DRY=1 bash "$PKG/installer/install.sh" 2>&1)"
+if grep -Eq 'Arch mirrors|Arch packages' <<<"$DRY_LABELS"; then
+    check "installer dry-run labels avoid Arch branding" false
+else
+    check "installer dry-run labels avoid Arch branding" true
+fi
+check "installer writes X identity files" bash -c \
+    "grep -Fq 'NAME=\"X\"' '$PKG/installer/install.sh' && grep -Fq 'ID=x' '$PKG/installer/install.sh' && grep -Fq 'X (Kavrion)' '$PKG/installer/install.sh' && ! grep -Fq 'NAME=\"X Linux\"' '$PKG/installer/install.sh'"
+check "installer sets firmware boot description to X" \
+    grep -Fq -- '--efi-boot-option-description="X"' "$PKG/installer/install.sh"
+check "installer brands systemd udevd and shared libraries" bash -c \
+    "grep -Fq 'systemd-udevd' '$PKG/installer/install.sh' && grep -Fq 'libsystemd-shared-' '$PKG/installer/install.sh' && grep -Fq 'libsystemd-core-' '$PKG/installer/install.sh'"
+check "installer rechecks network before partitioning" \
+    grep -Fq 'network dropped; reconnecting before touching' "$PKG/installer/install.sh"
+check "installer captures all output in the interactive log" \
+    grep -Fq 'exec > >(tee -a "$LOG") 2>&1' "$PKG/installer/install.sh"
+check "installer creates journal-less ext4 root for Kavrion" bash -c \
+    "grep -Fq 'mkfs.ext4 -F -L kavrion-root -O ^has_journal' '$PKG/installer/install.sh' && grep -Fq 'dumpe2fs -h' '$PKG/installer/install.sh'"
+check "installer terminates target processes before unmounting" bash -c \
+    "grep -Fq 'process_uses_target' '$PKG/installer/install.sh' && grep -Fq 'kill -KILL' '$PKG/installer/install.sh' && grep -Fq 'unmount_target' '$PKG/installer/install.sh'"
+check "installer does not recursively bind live /sys or /dev into target" bash -c \
+    "! grep -Eq 'mount --rbind (/sys|/dev|/proc) \"\$MNT' '$PKG/installer/install.sh' && grep -Fq 'mount -t sysfs sysfs' '$PKG/installer/install.sh' && grep -Fq 'mount -t proc proc' '$PKG/installer/install.sh' && grep -Fq 'mount --make-rprivate' '$PKG/installer/install.sh'"
+check "installer makes / private before mounting the target" bash -c \
+    "grep -Fq 'mount --make-rprivate /' '$PKG/installer/install.sh'"
+check "installer validates X branding in os-release and issue" bash -c \
+    "grep -Fq '^ID=x' '$PKG/installer/validate.sh' && grep -Fq 'carries X identity' '$PKG/installer/validate.sh' && grep -Fq 'X (Kavrion)' '$PKG/installer/validate.sh'"
+check "installer validates boot entry title has no Linux branding" \
+    grep -Fq 'KBI boot entry title has no Linux branding' "$PKG/installer/validate.sh"
+check "kernel sync/rollback entry titles use X (Kavrion)" bash -c \
+    "grep -Fq 'title   X (Kavrion %s)' '$PKG/scripts/bin/x-kernel-sync.sh' && grep -Fq 'title   X (Kavrion previous %s)' '$PKG/scripts/bin/x-kernel-sync.sh' && grep -Fq 'title   X (Kavrion %s)' '$PKG/scripts/bin/x-kernel-rollback.sh' && ! grep -Eq 'Kavrion Linux|X Linux' '$PKG/scripts/bin/x-kernel-sync.sh' '$PKG/scripts/bin/x-kernel-rollback.sh'"
+check "virtualization list includes full QEMU/OVMF/TPM tooling" bash -c \
+    "for p in qemu-desktop qemu-system-aarch64 edk2-ovmf edk2-aarch64 virt-manager swtpm dmidecode; do grep -qx \"\$p\" '$PKG/installer/packages/virtualization.x86_64' || exit 1; done"
+check "ui requires a terminal for gum and cancels safely" bash -c \
+    "grep -Fq '[[ -t 0 && -t 1 ]]' '$PKG/installer/ui.sh' && grep -Fq 'selection cancelled' '$PKG/installer/ui.sh'"
+check "configurator default hostname follows X brand" \
+    grep -Fq 'Hostname (default: x)' "$PKG/installer/configurator.sh"
+check "configurator checks dualboot free space" \
+    grep -Fq 'free region on $DISK' "$PKG/installer/configurator.sh"
+check "autoinstall sources ui and sets X_AUTO before network" bash -c \
+    "grep -Fq 'source \"\$DIR/ui.sh\"' '$PKG/installer/autoinstall.sh' && awk '/export X_AUTO=1/{a=NR} /network_setup/{n=NR} END{exit !(a && n && a<n)}' '$PKG/installer/autoinstall.sh'"
+check "autoinstall sanitizes archiso cmdline debug output" bash -c \
+    "grep -Fq 'sanitize_cmdline' '$PKG/installer/autoinstall.sh' && ! grep -Fq 'dbg \"cmdline: \$(cat /proc/cmdline)' '$PKG/installer/autoinstall.sh'"
+check "autoinstall reads wifi credentials from JSON" \
+    grep -Fq 'wifi_ssid' "$PKG/installer/autoinstall.sh"
+
+# --- interactive configurator execution (plain UI with mocked tools) ------
+MOCK_BIN="$TMP/mock-bin"
+mkdir -p "$MOCK_BIN"
+cat > "$MOCK_BIN/lsblk" <<'MOCK'
+#!/bin/sh
+case "$*" in
+  *"-dno NAME,SIZE,TYPE"*) printf 'vda 45G disk\n' ;;
+  *"-no PKNAME"*) ;;
+  *"-bno SIZE"*) printf '48318382080\n' ;;
+  *) exit 1 ;;
+esac
+MOCK
+cat > "$MOCK_BIN/findmnt" <<'MOCK'
+#!/bin/sh
+exit 1
+MOCK
+cat > "$MOCK_BIN/blockdev" <<'MOCK'
+#!/bin/sh
+case "$1" in
+  --getsize64) printf '48318382080\n' ;;
+  --getss) printf '512\n' ;;
+  *) exit 1 ;;
+esac
+MOCK
+cat > "$MOCK_BIN/sgdisk" <<'MOCK'
+#!/bin/sh
+case "$1" in
+  -F) printf '2048\n' ;;
+  -E) printf '94371840\n' ;;
+  *) exit 0 ;;
+esac
+MOCK
+chmod +x "$MOCK_BIN"/*
+CONF_OUT="$TMP/configurator.json"
+if printf '1\n1\n2\n1\n2\n2\n2\nmyhost\nalice\nsecret\nsecret\n2\n2\ncowsay neovim\ny\nn\ny\n' | \
+    PATH="$MOCK_BIN:$PATH" X_INSTALL_PLAIN=1 X_CONFIG_OUT="$CONF_OUT" \
+    bash "$PKG/installer/configurator.sh" >"$TMP/configurator.out" 2>&1; then
+    check "configurator interactive plain flow completes" test -s "$CONF_OUT"
+    if python3 - "$CONF_OUT" <<'PY_RUN'
+import json, sys
+cfg = json.load(open(sys.argv[1]))
+assert cfg["disk"] == "/dev/vda", cfg
+assert cfg["mode"] == "wipe", cfg
+assert cfg["esp_size"] == "4", cfg
+assert cfg["language"] == "es" and cfg["locale"] == "es_ES.UTF-8", cfg
+assert cfg["keyboard"] == "es", cfg
+assert cfg["timezone"] == "Europe/Madrid", cfg
+assert cfg["hostname"] == "myhost", cfg
+assert cfg["username"] == "alice" and cfg["password"] == "secret", cfg
+assert cfg["profile"] == "core", cfg
+assert cfg["desktop"] == "sway", cfg
+assert cfg["extra_packages"] == "cowsay neovim", cfg
+assert cfg["virtualization"] == "yes", cfg
+assert cfg["networkmanager"] == "no", cfg
+assert cfg["backend"] == "xpm", cfg
+assert cfg["kernel"] == "kavrion-kernel", cfg
+assert cfg["bootloader"] == "systemd-boot", cfg
+assert cfg["encryption"] == "no", cfg
+PY_RUN
+    then
+        check "configurator writes every selected option to JSON" true
+    else
+        check "configurator writes every selected option to JSON" false
+    fi
+else
+    check "configurator interactive plain flow completes" false
+    check "configurator writes every selected option to JSON" false
+fi
+check "configurator output avoids X Linux branding" bash -c \
+    "! grep -Fq 'X Linux' '$TMP/configurator.out' && grep -Fq 'X uses an ext4 root' '$TMP/configurator.out'"
+if X_INSTALL_PLAIN=1 PATH="$MOCK_BIN:$PATH" X_CONFIG_OUT="$TMP/cancelled.json" \
+    bash "$PKG/installer/configurator.sh" </dev/null >/dev/null 2>&1; then
+    check "configurator EOF/cancel aborts safely" false
+else
+    check "configurator EOF/cancel aborts safely" bash -c "! test -e '$TMP/cancelled.json'"
+fi
+if printf '1\n1\n1\n2\n2\n2\n2\nx\nx\nsecret\nsecret\n1\n1\n-bad\n' | \
+    X_INSTALL_PLAIN=1 PATH="$MOCK_BIN:$PATH" X_CONFIG_OUT="$TMP/bad-extra.json" \
+    bash "$PKG/installer/configurator.sh" >/dev/null 2>&1; then
+    check "configurator rejects option-looking extra packages" false
+else
+    check "configurator rejects option-looking extra packages" bash -c "! test -e '$TMP/bad-extra.json'"
+fi
+if printf '1\n1\n1\n1\n1\n1\n1\nx\nx\nsecret\nsecret\n2\n1\n\nn\ny\nn\n' | \
+    X_INSTALL_PLAIN=1 PATH="$MOCK_BIN:$PATH" X_CONFIG_OUT="$TMP/wipe-cancel.json" \
+    bash "$PKG/installer/configurator.sh" >/dev/null 2>&1; then
+    check "configurator respects wipe confirmation cancel" false
+else
+    check "configurator respects wipe confirmation cancel" bash -c "! test -e '$TMP/wipe-cancel.json'"
+fi
+
+
+for desktop in none sway hyprland niri kde gnome; do
+    sed "s/\"desktop\":\"none\"/\"desktop\":\"$desktop\"/; s/\"virtualization\":\"no\"/\"virtualization\":\"yes\"/" "$JSON" > "$TMP/desk-$desktop.json"
+    OUT_DESK="$(X_INSTALL_JSON="$TMP/desk-$desktop.json" X_DRY=1 bash "$PKG/installer/install.sh" 2>&1)"
+    if grep -Fq "desktop: $desktop" <<<"$OUT_DESK" && grep -Fq 'virt: yes' <<<"$OUT_DESK"; then
+        check "dry-run accepts desktop $desktop with virtualization" true
+    else
+        check "dry-run accepts desktop $desktop with virtualization" false
+    fi
+done
+sed 's/"mode":"wipe"/"mode":"dualboot"/; s/"esp_size":"2"/"esp_size":"10"/; s/"desktop":"none"/"desktop":"niri"/' "$JSON" > "$TMP/dual.json"
+OUT_DUAL="$(X_INSTALL_JSON="$TMP/dual.json" X_DRY=1 bash "$PKG/installer/install.sh" 2>&1)"
+check "dry-run reports dualboot plan" grep -Fq 'disk:       /dev/vda (dualboot)' <<<"$OUT_DUAL"
+check "dry-run reports manual ESP size" grep -Fq 'esp:        10 GiB' <<<"$OUT_DUAL"
+sed 's/"desktop":"none"/"desktop":"hyprland"/; s/"profile":"full"/"profile":"core"/' "$JSON" > "$TMP/hypr-core.json"
+OUT_HYPR_CORE="$(X_INSTALL_JSON="$TMP/hypr-core.json" X_DRY=1 bash "$PKG/installer/install.sh" 2>&1)"
+check "dry-run reports 25 GiB root for core + Wayland desktop" \
+    grep -Fq 'space:      25 GiB root + 2 GiB ESP' <<<"$OUT_HYPR_CORE"
+
+# Interactive dualboot flow with mocked free space.
+if printf '1\n2\n1\n1\n1\nx\nx\nsecret\nsecret\n2\n1\n\nn\ny\ny\n' | \
+    X_INSTALL_PLAIN=1 PATH="$MOCK_BIN:$PATH" X_CONFIG_OUT="$TMP/dual-config.json" \
+    bash "$PKG/installer/configurator.sh" >"$TMP/dual-config.out" 2>&1; then
+    if python3 - "$TMP/dual-config.json" <<'PY_RUN'
+import json, sys
+cfg = json.load(open(sys.argv[1]))
+assert cfg["mode"] == "dualboot", cfg
+assert cfg["esp_size"] == "2", cfg
+assert cfg["profile"] == "core" and cfg["desktop"] == "none", cfg
+assert cfg["networkmanager"] == "yes", cfg
+PY_RUN
+    then
+        check "configurator dualboot flow skips ESP prompt and writes plan" true
+    else
+        check "configurator dualboot flow skips ESP prompt and writes plan" false
+    fi
+else
+    check "configurator dualboot flow skips ESP prompt and writes plan" false
+    tail -5 "$TMP/dual-config.out" >&2 || true
+fi
+# Disk too small for the selected profile fails before touching disk.
+SMALL_BIN="$TMP/small-bin"
+mkdir -p "$SMALL_BIN"
+cp "$MOCK_BIN"/* "$SMALL_BIN/"
+cat > "$SMALL_BIN/blockdev" <<'MOCK'
+#!/bin/sh
+case "$1" in
+  --getsize64) printf '21474836480\n' ;;
+  --getss) printf '512\n' ;;
+  *) exit 1 ;;
+esac
+MOCK
+chmod +x "$SMALL_BIN/blockdev"
+if printf '1\n1\n1\n1\n1\n1\nx\nx\nsecret\nsecret\n1\n3\n\nn\ny\ny\n' | \
+    X_INSTALL_PLAIN=1 PATH="$SMALL_BIN:$PATH" X_CONFIG_OUT="$TMP/small.json" \
+    bash "$PKG/installer/configurator.sh" >"$TMP/small.out" 2>&1; then
+    check "configurator rejects disk too small for full + Hyprland" false
+else
+    if grep -Fq 'is too small' "$TMP/small.out" && [[ ! -e "$TMP/small.json" ]]; then
+        check "configurator rejects disk too small for full + Hyprland" true
+    else
+        check "configurator rejects disk too small for full + Hyprland" false
+    fi
+fi
+
+# Clean target unmount guards: private propagation, keyring agent cleanup and
+# detection of target-bound Unix sockets via cmdline/maps.
+check "installer makes / private before mounting the target" \
+    grep -Fq 'mount --make-rprivate /' "$PKG/installer/install.sh"
+check "installer kills pacman keyring gpg-agent after prepare_keyrings" \
+    grep -Fq 'gpgconf --homedir "$pac_gpg" --kill all' "$PKG/installer/install.sh"
+check "installer kills target keyring gpg-agents before unmount" \
+    grep -Fq 'gpgconf --homedir "$home" --kill all' "$PKG/installer/install.sh"
+check "target process scan checks mmap paths" \
+    grep -Fq '"$proc/maps"' "$PKG/installer/install.sh"
+check "target process scan checks cmdline arguments" \
+    grep -Fq 'mapfile -d' "$PKG/installer/install.sh"
 
 if [[ "$FAIL" -ne 0 ]]; then
     echo "installer-test: failures detected"

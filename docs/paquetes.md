@@ -69,15 +69,23 @@ ISO/instalador). Instala:
 ```
 
 Depende de `bash`, `coreutils`, `binutils` y `util-linux`; `xpm` es dependencia
-opcional pero el instalador la incluye en el repositorio local. Contiene la
-CLI de aprovisionamiento (`x setup`, `x kernel sync|list|rollback`, `x info`,
-`x update`), las fases root/user y los scripts de `xinstall` (incluida la
-validación post-instalación `validate.sh`) descritos en
+opcional pero el instalador la incluye como herramienta obligatoria (en el ISO
+online se copia directo y en el modo legado va en el repositorio local).
+Contiene la CLI de aprovisionamiento (`x setup`, `x kernel sync|list|rollback`,
+`x info`, `x update`), las fases root/user, los scripts de `xinstall`
+(incluida la validación post-instalación `validate.sh`), `scripts/tools/` y la
+configuración vendorizada `scripts/config/equisdots/`, descritos en
 [instalador-y-iso.md](instalador-y-iso.md). El payload equisdots/Quickshell
 incluye el despliegue de plugins (`ui/plugins/<id>` y `hypr/plugins/<id>`),
 wrappers `davinci`/`davincix` y configuración de teclado/locale por usuario.
 
 ### xpm, xpkg y xpm-aur (repositorio local)
+
+En el flujo **online por defecto** del ISO de producción, `xpm`, `xpkg` y
+`xpm-aur` se compilan y se copian como binarios directos al target, sin `.xp`
+ni repositorio local Kavrion. El empaquetado como `.xp` descrito aquí es el
+**modo legado offline** (`KAVRION_ONLINE=0`) usado por el perfil `iso/`
+(`mkarchiso`) y por pruebas con repositorio local firmado.
 
 `tools/build-packages.sh` empaqueta los binarios `xpm` y `xpkg` construidos
 desde los checkouts de integración, y `xpm-aur` (`0.1.4-7`) desde
@@ -105,4 +113,12 @@ los builds en chroot instalan sus dependencias dentro de la raíz desechable.
 El instalador lo incluye en las herramientas obligatorias (`xpm`, `xpkg`,
 `xpm-aur`) y `validate.sh` comprueba el paquete, `/usr/bin/xpm-aur` y
 `xpm-aur --version`. `xfetch-core-bin` y `xtop-bin` se instalan opcionalmente
-vía `xpm-aur` como usuario normal si la red/AUR está disponible.
+vía `xpm-aur` como usuario normal si la red/AUR está disponible (modo `auto`
+por defecto, con rutas prebuilt/offline y online).
+
+En AUR, `xpm-aur` limita los builds paralelos con `--jobs 1` cuando hay menos
+de 12 GiB de RAM; `xpm-makepkg` elige los jobs de build según la memoria
+(`XPM_BUILD_JOBS` como override: 1 por debajo de 10 GiB, `min(CPU,4)` por
+debajo de 16 GiB, `min(CPU,8)` en el resto) y exporta `MAKEFLAGS`,
+`CARGO_BUILD_JOBS` y `CMAKE_BUILD_PARALLEL_LEVEL`. El instalador exige 8 GiB
+libres antes de AUR de escritorio y 4 GiB antes de AUR tools.

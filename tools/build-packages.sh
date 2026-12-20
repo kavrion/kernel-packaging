@@ -259,7 +259,7 @@ build_tool_package xpkg "$xpkg_bin" 0.1.0 '"glibc", "xz", "bzip2"'
 build_tool_package xpm-aur "$xpm_aur_bin" "$xpm_aur_version" \
     '"xpm>=0.1.0-30", "git", "xz", "gcc-libs", "arch-install-scripts"' \
     "$xpm_aur_release" \
-    "Rust AUR helper for X Linux using xpm for package transactions" \
+    "Rust AUR helper for X using xpm for package transactions" \
     "https://github.com/equislinux/xpm-aur" \
     '"base-devel: build AUR packages", "pacman: makepkg for AUR source builds"'
 

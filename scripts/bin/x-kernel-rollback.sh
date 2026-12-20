@@ -151,13 +151,13 @@ else
 fi
 
 tmp_entry="$(mktemp "$entries/.kavrion-rollback.XXXXXX")"
-printf 'title   Kavrion Linux (%s)\nefi     /EFI/Linux/%s\noptions %s\n' \
+printf 'title   X (Kavrion %s)\nefi     /EFI/Linux/%s\noptions %s\n' \
     "$target_version" "${kbi##*/}" "$cmdline" > "$tmp_entry"
 mv -f "$tmp_entry" "$entry" || { rm -f "$tmp_entry"; die "cannot write $entry"; }
 
 if xkernel_kbi_valid "$current_kbi"; then
     tmp_fb="$(mktemp "$entries/.kavrion-fallback.XXXXXX")"
-    printf 'title   Kavrion Linux (previous %s)\nefi     /EFI/Linux/%s\noptions %s\n' \
+    printf 'title   X (Kavrion previous %s)\nefi     /EFI/Linux/%s\noptions %s\n' \
         "$current_version" "${current_kbi##*/}" "$cmdline" > "$tmp_fb"
     mv -f "$tmp_fb" "$entries/kavrion-previous.conf" || rm -f "$tmp_fb"
 fi

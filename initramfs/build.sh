@@ -11,6 +11,8 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 out="${1:-$here/build}"
 CC="${CC:-cc}"
+umask 0022
+export LC_ALL=C.UTF-8 TZ=UTC
 
 mkdir -p "$out"
 
@@ -30,6 +32,8 @@ mkdir -p "$out"
     -mno-sse -mno-sse2 -mno-mmx -mno-80387 \
     -mno-avx -mno-avx2 \
     -Wall -Wextra \
+    -fno-ident \
+    -ffile-prefix-map="$here"=/build \
     -Wl,--build-id=none \
     -Wl,-T,"$here/init.ld" \
     ${CFLAGS_EXTRA:-} \
@@ -45,7 +49,7 @@ cp "$out/init" "$tmp/init"
 touch -d @0 "$tmp/init"
 (
     cd "$tmp"
-    printf 'init\n' | cpio -o -H newc --reproducible --quiet > "$out/initramfs.cpio"
+    printf 'init\n' | cpio -o -H newc -R 0:0 --reproducible --quiet > "$out/initramfs.cpio"
 )
 
 printf 'initramfs: init=%s bytes cpio=%s bytes out=%s\n' \

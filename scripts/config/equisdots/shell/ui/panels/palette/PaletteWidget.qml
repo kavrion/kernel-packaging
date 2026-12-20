@@ -428,13 +428,13 @@ Item {
         Item {
             x: pv.pad + pv.mw + pv.gap; y: pv.pad; width: pv.mw; height: pv.mh
             Chrome { anchors.fill: parent; title: "kitty — ~"; base: pv.dk(1.18); dots: pv.dots }
-            Text { x: window.s(8); y: pv.bar + window.s(6); text: "user@arch ~ % neofetch"; font.family: pv.ff; font.pixelSize: window.s(5); color: pv.soft(0.7) }
+            Text { x: window.s(8); y: pv.bar + window.s(6); text: "user@x ~ % neofetch"; font.family: pv.ff; font.pixelSize: window.s(5); color: pv.soft(0.7) }
             Rectangle { x: window.s(8); y: pv.bar + window.s(18); width: window.s(26); height: window.s(26); radius: window.s(5); color: pv.c(5)
                 Column { anchors.centerIn: parent; spacing: window.s(3)
                     Repeater { model: 3; delegate: Rectangle { width: window.s(13); height: window.s(2.6); radius: 1; color: pv.dk(1.35) } } } }
             Column { x: window.s(40); y: pv.bar + window.s(17); spacing: window.s(1)
-                Text { text: "user@arch"; font.family: pv.ff; font.pixelSize: window.s(5.5); color: pv.c(2) }
-                Text { text: "OS    Arch Linux"; font.family: pv.ff; font.pixelSize: window.s(5); color: pv.c(6) }
+                Text { text: "user@x"; font.family: pv.ff; font.pixelSize: window.s(5.5); color: pv.c(2) }
+                Text { text: "OS    X (Kavrion)"; font.family: pv.ff; font.pixelSize: window.s(5); color: pv.c(6) }
                 Text { text: "WM    Hyprland"; font.family: pv.ff; font.pixelSize: window.s(5); color: pv.c(3) }
                 Text { text: "Shell zsh"; font.family: pv.ff; font.pixelSize: window.s(5); color: pv.c(4) }
                 Text { text: "Uptime 3h 12m"; font.family: pv.ff; font.pixelSize: window.s(5); color: pv.c(1) }

@@ -1,6 +1,6 @@
 -- backend.lua — detect software-rendering sessions for safe defaults.
 --
--- The X Linux / Kavrion desktop runs on Mesa kms_swrast/llvmpipe unless a real
+-- The X (Kavrion) desktop runs on Mesa kms_swrast/llvmpipe unless a real
 -- GPU stack is present. Some effects (notably Hyprland backdrop blur) are
 -- extremely slow on that path, so config defaults can lower them when the
 -- backend is software. Hardware sessions keep the upstream look.

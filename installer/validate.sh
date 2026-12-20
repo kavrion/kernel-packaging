@@ -93,6 +93,12 @@ validate_target() {
             mapfile -t -O "${#required[@]}" required < <(kavrion_read_package_list "$aur_list")
         fi
     done
+    if [[ -n "${EXTRA_PACKAGES:-}" ]]; then
+        local extra_pkg
+        for extra_pkg in $EXTRA_PACKAGES; do
+            required+=("$extra_pkg")
+        done
+    fi
     mapfile -t required < <(printf '%s\n' "${required[@]}" | awk 'NF && !seen[$0]++')
     local missing=()
     for p in "${required[@]}"; do
@@ -109,7 +115,7 @@ validate_target() {
         grep -Fxq "$p" "$packages_file" && bad_kernel+=("$p")
     done
     if (( ${#bad_kernel[@]} == 0 )); then
-        validate_ok "no Arch Linux kernel package is installed"
+        validate_ok "no external kernel package is installed"
     else
         validate_fail "forbidden kernel packages installed: ${bad_kernel[*]}"
     fi
@@ -239,6 +245,12 @@ validate_target() {
     if [[ "$VIRT" == "yes" ]]; then
         validate_run "QEMU installed" "${chroot_cmd[@]}" test -x /usr/bin/qemu-system-x86_64
         validate_run "libvirt client installed" "${chroot_cmd[@]}" test -x /usr/bin/virsh
+        validate_run "virt-manager installed" "${chroot_cmd[@]}" test -x /usr/bin/virt-manager
+        validate_run "swtpm installed" "${chroot_cmd[@]}" test -x /usr/bin/swtpm
+        validate_run "OVMF firmware installed" bash -c \
+            "find '$mnt/usr/share' -name 'OVMF_CODE*.fd' -print -quit 2>/dev/null | grep -q ."
+        validate_run "libvirt default network enabled" \
+            test -L "$mnt/etc/libvirt/qemu/networks/autostart/default.xml"
     fi
     local kdir="$mnt/usr/lib/kavrion/kernel"
     local kcurrent=""
@@ -264,7 +276,7 @@ validate_target() {
         grep -Eq '^alpm_hooks = false$' "$mnt/etc/xpm.conf"
     validate_run "target /etc/xpm.conf sets scriptlet allowlist" \
         grep -Eq '^scriptlet_allowlist = \[' "$mnt/etc/xpm.conf"
-    validate_run "target /etc/xpm.conf has Arch keyring path" \
+    validate_run "target /etc/xpm.conf has compatibility keyring path" \
         grep -Eq '^arch_keyring_dir = "/etc/pacman.d/gnupg"$' "$mnt/etc/xpm.conf"
     validate_run "target /etc/xpm.conf has no unverified repo" \
         bash -c "! grep -Eq 'sig_level = \"never\"|database_sig_level = \"never\"|10\\.0\\.2\\.2:1819' '$mnt/etc/xpm.conf'"
@@ -285,7 +297,7 @@ validate_target() {
     fi
     validate_run "xpm keyring has public keys" bash -c \
         "compgen -G '$mnt/etc/xpm/gnupg/pubring*' >/dev/null || compgen -G '$mnt/etc/xpm/gnupg/trustedkeys*' >/dev/null"
-    validate_run "Arch pacman keyring has public keys" bash -c \
+    validate_run "compatibility pacman keyring has public keys" bash -c \
         "compgen -G '$mnt/etc/pacman.d/gnupg/pubring*' >/dev/null || compgen -G '$mnt/etc/pacman.d/gnupg/trustedkeys*' >/dev/null"
     validate_run "x info succeeds" "${chroot_cmd[@]}" /usr/bin/x info
     local kernel_list_output=""
@@ -302,10 +314,11 @@ validate_target() {
     validate_run "/etc/hosts maps hostname" bash -c \
         "grep -Eq '^127\.0\.1\.1[[:space:]]+${HOST//./\\.}\$' '$mnt/etc/hosts'"
     for f in etc/os-release usr/lib/os-release; do
-        validate_run "$f carries Kavrion identity" bash -c \
-            "grep -q '^ID=kavrion\$' '$mnt/$f' && grep -q '^NAME=\"Kavrion\"\$' '$mnt/$f'"
+        validate_run "$f carries X identity" bash -c \
+            "grep -q '^ID=x\$' '$mnt/$f' && grep -q '^NAME=\"X\"\$' '$mnt/$f'"
     done
-    validate_run "/etc/issue is present" test -s "$mnt/etc/issue"
+    validate_run "/etc/issue carries X identity" bash -c \
+        "grep -q '^X (Kavrion)' '$mnt/etc/issue'"
     validate_run "/etc/locale.conf matches configuration" \
         test "$(cat "$mnt/etc/locale.conf" 2>/dev/null)" = "LANG=$LOCALE"
     validate_run "/etc/vconsole.conf matches configuration" \
@@ -336,7 +349,7 @@ validate_target() {
         "grep -Eq '^tmpfs[[:space:]]+/tmp[[:space:]]+tmpfs' '$mnt/etc/fstab' && ! grep -Eq '[[:space:]]/boot[[:space:]]' '$mnt/etc/fstab'"
     validate_run "/etc/kernel/cmdline matches plan" \
         test "$(cat "$mnt/etc/kernel/cmdline" 2>/dev/null)" = "$CMDLINE"
-    validate_run "10-arch generator removed" \
+    validate_run "compatibility environment generator removed" \
         test ! -e "$mnt/usr/lib/systemd/system-environment-generators/10-arch"
     validate_run "/etc/.updated marks update-done complete" bash -c \
         "test -e '$mnt/etc/.updated' && ! test '$mnt/etc/.updated' -ot '$mnt/usr'"
@@ -346,7 +359,7 @@ validate_target() {
     validate_run "systemd version branded -kavr" bash -c \
         "grep -aoE '[0-9]+(\\.[0-9]+)+-[0-9]+-kavr' '$mnt/usr/lib/systemd/systemd' | grep -q -- '-kavr'"
     validate_run "systemd package version no longer uses -arch suffix" bash -c \
-        "! grep -aoE '[0-9]+(\\.[0-9]+)+-[0-9]+-arch' '$mnt/usr/lib/systemd/systemd' | grep -q -- '-arch'"
+        "! grep -aoE '[0-9]+(\\.[0-9]+)+-[0-9]+-arch' '$mnt/usr/lib/systemd/systemd' '$mnt/usr/lib/systemd/systemd-udevd' '$mnt/usr/lib/systemd/libsystemd-shared-'*.so '$mnt/usr/lib/systemd/libsystemd-core-'*.so 2>/dev/null | grep -q -- '-arch'"
     validate_run "systemd machine type text applied" \
         grep -aq 'Detected machine type' "$mnt/usr/lib/systemd/systemd"
 
@@ -529,6 +542,8 @@ validate_target() {
         grep -Eq '^timeout[[:space:]]+0$' "$mnt/boot/loader/loader.conf"
     if [[ -f "$entry" ]]; then
         validate_ok "KBI boot entry present"
+        validate_run "KBI boot entry title has no Linux branding" bash -c \
+            "! grep -Eiq 'linux|arch' <(sed -n 's/^title[[:space:]]*//p' '$entry')"
         local efi_path options
         efi_path="$(awk '$1 == "efi" { print $2; exit }' "$entry")"
         options="$(sed -n 's/^options[[:space:]]*//p' "$entry" | head -1)"
