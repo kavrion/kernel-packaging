@@ -28,13 +28,18 @@ typedef unsigned char u8;
 #define SYS_umount2 166
 #define SYS_reboot 169
 #define SYS_getdents64 217
+#define SYS_ioctl 16
 
 #define O_RDONLY 0
 #define O_WRONLY 1
 #define O_TRUNC 01000
 #define O_CREAT 0100
 #define O_DIRECTORY 0200000
+#define O_RDWR 2
 #define MS_RDONLY 1
+
+#define LOOP_SET_FD 0x4c00
+#define LOOP_CTL_GET_FREE 0x4c82
 
 #define MAX_CMDLINE 1024
 #define MAX_PATH 256
@@ -256,6 +261,164 @@ static void copy_resolv_conf_to_root(void) {
 }
 
 
+
+static void collect_dev_names(char names[MAX_DEVS][MAX_NAME], int *count);
+
+static int str_eq_len(const char *a, const char *b, u64 n) {
+    for (u64 i = 0; i < n; i++) {
+        if (a[i] != b[i]) return 0;
+    }
+    return 1;
+}
+
+static void itoa_u32(unsigned int value, char *out) {
+    char tmp[16];
+    int n = 0;
+    if (value == 0) {
+        out[0] = '0';
+        out[1] = 0;
+        return;
+    }
+    while (value > 0 && n < 15) {
+        tmp[n++] = (char)('0' + (value % 10));
+        value /= 10;
+    }
+    int i = 0;
+    while (n > 0) out[i++] = tmp[--n];
+    out[i] = 0;
+}
+
+static void mkdir_p(char *path) {
+    char buffer[MAX_PATH];
+    u64 len = str_len(path);
+    if (len + 1 >= sizeof(buffer)) return;
+    copy_string(buffer, path, sizeof(buffer));
+    for (u64 i = 1; i < len; i++) {
+        if (buffer[i] == '/') {
+            buffer[i] = 0;
+            syscall2(SYS_mkdir, (long)buffer, 0755);
+            buffer[i] = '/';
+        }
+    }
+    syscall2(SYS_mkdir, (long)buffer, 0755);
+}
+
+static int block_device_is_iso(const char *dev_path) {
+    long fd = syscall3(SYS_open, (long)dev_path, O_RDONLY, 0);
+    if (fd < 0) return 0;
+    if (syscall3(SYS_lseek, fd, 32768, 0) != 32768) {
+        syscall1(SYS_close, fd);
+        return 0;
+    }
+    u8 buffer[2048];
+    long got = syscall3(SYS_read, fd, (long)buffer, 2048);
+    syscall1(SYS_close, fd);
+    if (got != 2048) return 0;
+    return buffer[0] == 1 && str_eq_len((const char *)&buffer[1], "CD001", 5);
+}
+
+static int find_iso_medium(char *out, u64 max) {
+    char names[MAX_DEVS][MAX_NAME];
+    int count = 0;
+    collect_dev_names(names, &count);
+    for (int i = 0; i < count; i++) {
+        if (starts_with(names[i], "loop")) continue;
+        char dev_path[MAX_PATH];
+        make_dev_path(dev_path, names[i], sizeof(dev_path));
+        if (block_device_is_iso(dev_path)) {
+            copy_string(out, dev_path, max);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static long open_squashfs_in_iso(void) {
+    const char *candidates[2] = {
+        "/run/kavrion/iso/arch/x86_64/airootfs.sfs",
+        "/run/kavrion/iso/arch/airootfs.sfs",
+    };
+    for (int i = 0; i < 2; i++) {
+        long fd = syscall3(SYS_open, (long)candidates[i], O_RDONLY, 0);
+        if (fd >= 0) return fd;
+    }
+    return -1;
+}
+
+static void mount_live_root(void) {
+    write_str("X (Kavrion): live medium starting\n");
+    char medium[MAX_PATH];
+    if (!find_iso_medium(medium, sizeof(medium))) fail("no ISO9660 medium", 0);
+    write_str("X (Kavrion): medium ");
+    write_str(medium);
+    write_str("\n");
+
+    mkdir_p("/run/kavrion/iso");
+    mkdir_p("/run/kavrion/lower");
+    mkdir_p("/run/kavrion/cow/upper");
+    mkdir_p("/run/kavrion/cow/work");
+
+    long rc = syscall5(SYS_mount, (long)medium, (long)"/run/kavrion/iso",
+                       (long)"iso9660", MS_RDONLY, 0);
+    if (rc != 0) fail("mount iso9660", rc);
+    write_str("X (Kavrion): ISO9660 mounted\n");
+
+    long image = open_squashfs_in_iso();
+    if (image < 0) fail("airootfs.sfs missing", image);
+
+    long control = syscall3(SYS_open, (long)"/dev/loop-control", O_RDWR, 0);
+    if (control < 0) fail("open loop-control", control);
+    long index = syscall3(SYS_ioctl, control, LOOP_CTL_GET_FREE, 0);
+    syscall1(SYS_close, control);
+    if (index < 0) fail("loop get_free", index);
+    char digits[16];
+    itoa_u32((unsigned int)index, digits);
+    char loop_path[64];
+    copy_string(loop_path, "/dev/loop", sizeof(loop_path));
+    u64 base = str_len(loop_path);
+    u64 d = 0;
+    while (digits[d] && base + d + 1 < sizeof(loop_path)) {
+        loop_path[base + d] = digits[d];
+        d++;
+    }
+    loop_path[base + d] = 0;
+
+    long loopfd = syscall3(SYS_open, (long)loop_path, O_RDONLY, 0);
+    if (loopfd < 0) fail("open loop device", loopfd);
+    rc = syscall3(SYS_ioctl, loopfd, LOOP_SET_FD, image);
+    syscall1(SYS_close, image);
+    syscall1(SYS_close, loopfd);
+    if (rc != 0) fail("LOOP_SET_FD", rc);
+    write_str("X (Kavrion): loop attached ");
+    write_str(loop_path);
+    write_str("\n");
+
+    rc = syscall5(SYS_mount, (long)loop_path, (long)"/run/kavrion/lower",
+                  (long)"squashfs", MS_RDONLY, 0);
+    if (rc != 0) fail("mount squashfs", rc);
+    write_str("X (Kavrion): SquashFS mounted\n");
+
+    long cow = syscall5(SYS_mount, (long)"tmpfs", (long)"/run/kavrion/cow",
+                        (long)"tmpfs", 0, (long)"mode=0755");
+    if (cow != 0) fail("mount cowspace", cow);
+    mkdir_p("/run/kavrion/cow/upper");
+    mkdir_p("/run/kavrion/cow/work");
+    mkdir_p("/mnt");
+    rc = syscall5(SYS_mount, (long)"overlay", (long)"/mnt", (long)"overlay", 0,
+                  (long)"lowerdir=/run/kavrion/lower,upperdir=/run/kavrion/cow/upper,workdir=/run/kavrion/cow/work");
+    if (rc != 0) fail("mount overlay", rc);
+    write_str("X (Kavrion): overlay ready\n");
+}
+
+static int is_live_boot(const char *cmdline) {
+    if (has_option(cmdline, "kavrion.live=1")) return 1;
+    char root[64];
+    if (get_value(cmdline, "root", root, sizeof(root))) {
+        if (str_eq(root, "live") || starts_with(root, "live:")) return 1;
+    }
+    return 0;
+}
+
 struct Ext4Probe {
     int present;
     u8 uuid[16];
@@ -381,7 +544,7 @@ static int mount_pseudo(const char *source, const char *target, const char *fsty
                         const char *data) {
     char path[MAX_PATH];
     make_path(path, "/mnt", target, sizeof(path));
-    syscall2(SYS_mkdir, (long)path, 0755);
+    mkdir_p(path);
     long rc = syscall5(SYS_mount, (long)source, (long)path, (long)fstype, 0,
                        (long)data);
     if (rc != 0) {
@@ -443,78 +606,85 @@ __attribute__((section(".text._start"), noreturn)) void _start(void) {
         write_str("kavrion-init: rootfstype is not ext4; only ext4 is supported\n");
     }
 
-    struct RootSpec spec;
-    parse_root_spec(root_raw, &spec);
-    int mount_flags = has_option(cmdline, "ro") && !has_option(cmdline, "rw") ? MS_RDONLY : 0;
+    if (is_live_boot(cmdline)) {
+        mount_live_root();
+        if (!init_path[0]) {
+            copy_string(init_path, "/usr/lib/systemd/systemd", sizeof(init_path));
+        }
+    } else {
+        struct RootSpec spec;
+        parse_root_spec(root_raw, &spec);
+        int mount_flags = has_option(cmdline, "ro") && !has_option(cmdline, "rw") ? MS_RDONLY : 0;
 
-    /* Drop the kernel's read-only boot mount before remounting root rw. */
-    syscall2(SYS_umount2, (long)"/mnt", 0);
+        /* Drop the kernel's read-only boot mount before remounting root rw. */
+        syscall2(SYS_umount2, (long)"/mnt", 0);
 
-    int mounted = 0;
-    char chosen[MAX_PATH];
-    chosen[0] = 0;
+        int mounted = 0;
+        char chosen[MAX_PATH];
+        chosen[0] = 0;
 
-    if (spec.kind == ROOT_DEV) {
-        int rc = try_mount_root(spec.value, "ext4", rootflags, mount_flags, init_path);
-        if (rc == 0) {
-            mounted = 1;
-            copy_string(chosen, spec.value, sizeof(chosen));
-        } else {
-            write_str("kavrion-init: root ");
-            write_str(spec.value);
-            write_str(" failed rc=");
-            write_dec(rc);
+        if (spec.kind == ROOT_DEV) {
+            int rc = try_mount_root(spec.value, "ext4", rootflags, mount_flags, init_path);
+            if (rc == 0) {
+                mounted = 1;
+                copy_string(chosen, spec.value, sizeof(chosen));
+            } else {
+                write_str("kavrion-init: root ");
+                write_str(spec.value);
+                write_str(" failed rc=");
+                write_dec(rc);
+                write_str("\n");
+            }
+        } else if (spec.kind == ROOT_UUID || spec.kind == ROOT_LABEL) {
+            char names[MAX_DEVS][MAX_NAME];
+            int count = 0;
+            collect_dev_names(names, &count);
+            for (int i = 0; i < count && !mounted; i++) {
+                char dev_path[MAX_PATH];
+                make_dev_path(dev_path, names[i], sizeof(dev_path));
+                struct Ext4Probe probe;
+                probe_ext4(dev_path, &probe);
+                if (!probe.present || !candidate_matches(&spec, dev_path, &probe)) continue;
+                int rc = try_mount_root(dev_path, "ext4", rootflags, mount_flags, init_path);
+                if (rc == 0) {
+                    mounted = 1;
+                    copy_string(chosen, dev_path, sizeof(chosen));
+                }
+            }
+        }
+
+        if (!mounted) {
+            char names[MAX_DEVS][MAX_NAME];
+            int count = 0;
+            collect_dev_names(names, &count);
+            if (count == 0) write_str("kavrion-init: no devices in /dev\n");
+            for (int i = 0; i < count && !mounted; i++) {
+                char dev_path[MAX_PATH];
+                make_dev_path(dev_path, names[i], sizeof(dev_path));
+                struct Ext4Probe probe;
+                probe_ext4(dev_path, &probe);
+                if (!probe.present) continue;
+                if (spec.kind != ROOT_ANY && !candidate_matches(&spec, dev_path, &probe)) continue;
+                int rc = try_mount_root(dev_path, "ext4", rootflags, mount_flags, init_path);
+                if (rc == 0) {
+                    mounted = 1;
+                    copy_string(chosen, dev_path, sizeof(chosen));
+                }
+            }
+        }
+
+        if (!mounted) {
+            write_str("kavrion-init: no ext4 root with ");
+            write_str(init_path);
             write_str("\n");
+            for (;;) syscall0(SYS_pause);
         }
-    } else if (spec.kind == ROOT_UUID || spec.kind == ROOT_LABEL) {
-        char names[MAX_DEVS][MAX_NAME];
-        int count = 0;
-        collect_dev_names(names, &count);
-        for (int i = 0; i < count && !mounted; i++) {
-            char dev_path[MAX_PATH];
-            make_dev_path(dev_path, names[i], sizeof(dev_path));
-            struct Ext4Probe probe;
-            probe_ext4(dev_path, &probe);
-            if (!probe.present || !candidate_matches(&spec, dev_path, &probe)) continue;
-            int rc = try_mount_root(dev_path, "ext4", rootflags, mount_flags, init_path);
-            if (rc == 0) {
-                mounted = 1;
-                copy_string(chosen, dev_path, sizeof(chosen));
-            }
-        }
-    }
-
-    if (!mounted) {
-        char names[MAX_DEVS][MAX_NAME];
-        int count = 0;
-        collect_dev_names(names, &count);
-        if (count == 0) write_str("kavrion-init: no devices in /dev\n");
-        for (int i = 0; i < count && !mounted; i++) {
-            char dev_path[MAX_PATH];
-            make_dev_path(dev_path, names[i], sizeof(dev_path));
-            struct Ext4Probe probe;
-            probe_ext4(dev_path, &probe);
-            if (!probe.present) continue;
-            if (spec.kind != ROOT_ANY && !candidate_matches(&spec, dev_path, &probe)) continue;
-            int rc = try_mount_root(dev_path, "ext4", rootflags, mount_flags, init_path);
-            if (rc == 0) {
-                mounted = 1;
-                copy_string(chosen, dev_path, sizeof(chosen));
-            }
-        }
-    }
-
-    if (!mounted) {
-        write_str("kavrion-init: no ext4 root with ");
+        write_str("X (Kavrion): root mounted ");
+        write_str(chosen);
+        write_str(" init=");
         write_str(init_path);
         write_str("\n");
-        for (;;) syscall0(SYS_pause);
     }
-    write_str("kavrion-init: root mounted ");
-    write_str(chosen);
-    write_str(" init=");
-    write_str(init_path);
-    write_str("\n");
 
     copy_resolv_conf_to_root();
 

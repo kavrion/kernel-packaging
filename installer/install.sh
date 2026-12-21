@@ -656,13 +656,13 @@ xpm_install() {
     local flag="$1"
     shift
     echo "== xpm $flag $*" | tee -a "$LOG"
-    XPM_KAVRION=0 "$XPM_BIN" --config "$XPM_CONF" --no-confirm --no-color \
+    XPM_KAVRION=0 XPM_EXTRACT_WORKERS=1 "$XPM_BIN" --config "$XPM_CONF" --no-confirm --no-color \
         --scriptlets="$flag" --no-alpm-hooks install --needed "$@"
 }
 
 reread_partitions() {
     local disk="$1"
-    partprobe "$disk" >/dev/null 2>&1 || blockdev --rereadpt "$disk" >/dev/null 2>&1 || true
+    blockdev --rereadpt "$disk" >/dev/null 2>&1 || partprobe "$disk" >/dev/null 2>&1 || true
     udevadm settle 2>/dev/null || sleep 1
 }
 
@@ -743,8 +743,15 @@ prepare_disk() {
     [[ -b "$EFI" && -b "$ROOTP" ]] || die "partition devices not found ($EFI, $ROOTP)"
     # Kavrion's ext4 parser has no journal replay and rejects images that need
     # recovery (INCOMPAT_RECOVER). Create the root without a journal so a clean
-    # sync/unmount always leaves a mountable filesystem.
-    mkfs.ext4 -F -L kavrion-root -O ^has_journal "$ROOTP" >/dev/null
+    # sync/unmount always leaves a mountable filesystem. Explicitly request the
+    # dynamic revision and ext4 feature set: tools key kernel compatibility off
+    # uname -r (0.1.0-kavrion) and otherwise downgrade to a revision-0 image.
+    # Omit metadata_csum so mke2fs initializes every block-group bitmap and
+    # inode table instead of leaving INODE_UNINIT/BLOCK_UNINIT groups that the
+    # current ext4-ro writer cannot allocate from.
+    mkfs.ext4 -F -L kavrion-root -E revision=1 \
+        -O sparse_super,large_file,filetype,resize_inode,dir_index,ext_attr,extent,huge_file,flex_bg,64bit,dir_nlink,extra_isize,^has_journal \
+        "$ROOTP" >/dev/null
     if command -v dumpe2fs >/dev/null 2>&1; then
         local root_features
         root_features="$(dumpe2fs -h "$ROOTP" 2>/dev/null || true)"
@@ -887,11 +894,14 @@ install_packages_online() {
     prepare_keyrings "$MNT"
     kavrion_write_xpm_conf "$XPM_CONF" "$MNT" "" "${KAVRION_ARCH_REPO_URL:-}"
 
-    bind_pseudo
     echo "== xpm sync (official userland repositories online)" | tee -a "$LOG"
     XPM_KAVRION=0 "$XPM_BIN" --config "$XPM_CONF" --no-confirm --no-color \
         --scriptlets=skip --no-alpm-hooks sync || die "xpm sync failed (online userland repositories)"
+    # Extract filesystem/bash onto the target filesystem before mounting
+    # pseudo filesystems over /mnt/{dev,proc,sys,tmp,run}: otherwise package
+    # directory attributes would be applied to those mount roots.
     xpm_install skip filesystem bash
+    bind_pseudo
     xpm_install skip archlinux-keyring
     if [[ -f "$MNT/usr/share/pacman/keyrings/archlinux.gpg" ]]; then
         gpg --batch --no-tty --homedir "$MNT/etc/xpm/gnupg" \
@@ -955,11 +965,11 @@ install_packages() {
     prepare_keyrings "$MNT"
     kavrion_write_xpm_conf "$XPM_CONF" "$MNT" "$repo_url" "${KAVRION_ARCH_REPO_URL:-}"
 
-    bind_pseudo
     echo "== xpm sync (userland repositories + signed Kavrion repo)" | tee -a "$LOG"
     XPM_KAVRION=0 "$XPM_BIN" --config "$XPM_CONF" --no-confirm --no-color \
         --scriptlets=skip --no-alpm-hooks sync
     xpm_install skip filesystem bash
+    bind_pseudo
     xpm_install skip archlinux-keyring
     if [[ -f "$MNT/usr/share/pacman/keyrings/archlinux.gpg" ]]; then
         gpg --batch --no-tty --homedir "$MNT/etc/xpm/gnupg" \
