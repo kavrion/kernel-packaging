@@ -443,7 +443,7 @@ check "installer rechecks network before partitioning" \
 check "installer captures all output in the interactive log" \
     grep -Fq 'exec > >(tee -a "$LOG") 2>&1' "$PKG/installer/install.sh"
 check "installer creates journal-less ext4 root for Kavrion" bash -c \
-    "grep -Fq 'mkfs.ext4 -F -L kavrion-root -O ^has_journal' '$PKG/installer/install.sh' && grep -Fq 'dumpe2fs -h' '$PKG/installer/install.sh'"
+    "grep -Fq 'mkfs.ext4 -F -L kavrion-root -E revision=1' '$PKG/installer/install.sh' && grep -Fq '^has_journal' '$PKG/installer/install.sh' && grep -Fq 'dumpe2fs -h' '$PKG/installer/install.sh'"
 check "installer terminates target processes before unmounting" bash -c \
     "grep -Fq 'process_uses_target' '$PKG/installer/install.sh' && grep -Fq 'kill -KILL' '$PKG/installer/install.sh' && grep -Fq 'unmount_target' '$PKG/installer/install.sh'"
 check "installer does not recursively bind live /sys or /dev into target" bash -c \

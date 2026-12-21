@@ -1,5 +1,16 @@
 # Build e instalación
 
+> **Actualización 2026-12-21:** el live Kavrion real ya está integrado: la ISO
+> `out/kavrion-live-final3/kavrion-2026.12.20-x86_64.iso` (SHA-256
+> `9eb1eb00956505fcccbad4f5763465ea75d92221cc8c7449c1df35bc231f0137`) arranca
+> con KBI/initramfs live Kavrion (ISO9660 + SquashFS + loop + overlay,
+> systemd-boot UEFI), sin kernel Arch ni `quiet`, y está validada en libvirt
+> (`live`, `auto` core, `installed`). Las menciones posteriores a un live de
+> compatibilidad Arch con `quiet` o a un "próximo hito" quedan superadas por
+> esta actualización.
+>
+
+
 Detalle canónico: [tecnica.md](tecnica.md) §2.2 y §5. Instalador y medio live:
 [instalador-y-iso.md](instalador-y-iso.md).
 
