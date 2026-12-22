@@ -1,10 +1,12 @@
 #!/bin/sh
-# Sync the installed Kavrion kernel with the UKI/generation tooling.
+# Sync the installed Kavrion kernel with the KBI/boot tooling.
 # Safe to run when `x` is not installed yet; it never calls mkinitcpio/depmod.
+# When the ESP is not mounted (installed system without vfat), the update is
+# staged offline for application from the installer/live medium.
 set -eu
 
 if ! command -v x >/dev/null 2>&1; then
-  echo "kavrion-kernel: x not found; skipped UKI/generation sync" >&2
+  echo "kavrion-kernel: x not found; skipped KBI/boot sync (run 'x kernel sync' after installing kavrion-scripts)" >&2
   exit 0
 fi
 
@@ -12,5 +14,11 @@ if x kernel sync; then
   exit 0
 fi
 
-echo "kavrion-kernel: x kernel sync failed; previous generation is intact" >&2
+echo "kavrion-kernel: live KBI sync failed; trying offline staging (--stage)" >&2
+if x kernel sync --stage; then
+  echo "kavrion-kernel: boot update staged offline at /var/lib/kavrion/boot-stage; apply from the live medium" >&2
+  exit 0
+fi
+
+echo "kavrion-kernel: KBI sync failed; previous boot entry is intact" >&2
 exit 1

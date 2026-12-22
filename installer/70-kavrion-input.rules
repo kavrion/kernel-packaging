@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Kavrion input devices: make evdev nodes visible to udev/libinput/logind.
+# The kernel publishes capabilities/{ev,key,rel,abs}, properties and id/* in
+# sysfs so systemd's input_id builtin (60-input-id.rules) classifies the nodes
+# and sets ID_INPUT, ID_INPUT_KEYBOARD and ID_INPUT_MOUSE. This rule is a
+# fallback that guarantees ID_INPUT for Kavrion input nodes, assigns seat0 and
+# grants session access.
+ACTION=="remove", GOTO="kavrion_input_end"
+SUBSYSTEM=="input", KERNEL=="event[0-9]*", ENV{ID_INPUT}=="", ENV{ID_INPUT}="1"
+SUBSYSTEM=="input", KERNEL=="event[0-9]*", ENV{ID_SEAT}=="", ENV{ID_SEAT}="seat0"
+SUBSYSTEM=="input", KERNEL=="event[0-9]*", TAG+="uaccess", TAG+="seat"
+LABEL="kavrion_input_end"
+SUBSYSTEM=="input", KERNEL=="input", ENV{ID_SEAT}=="", ENV{ID_SEAT}="seat0", TAG+="seat"

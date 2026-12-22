@@ -1,0 +1,8 @@
+std = "vim"
+
+[lints]
+mixed_table = "allow"
+unused_arguments = "allow"
+
+[config]
+unused_variable = { ignore_pattern = "^_" }

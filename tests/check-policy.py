@@ -87,6 +87,8 @@ def main() -> int:
             fail(f"profile {name}: invalid modules mode")
         if profile.get("linux_headers") not in {"deny", "deny-unless-forced", "allow"}:
             fail(f"profile {name}: invalid linux_headers mode")
+        if profile.get("arch_repositories") is not True:
+            fail(f"profile {name}: arch_repositories must be true (Arch userland repos are used)")
 
     seen: set[str] = set()
     for rule in data.get("rules", []):
@@ -99,6 +101,19 @@ def main() -> int:
             fail(f"hooks.{key} must be a list of strings")
     for target in hooks.get("deny_targets", []):
         fnmatch.translate(target)
+    denied_commands = set(hooks.get("deny_commands", []))
+    for command in (
+        "/usr/share/libalpm/scripts/depmod",
+        "/usr/share/libalpm/scripts/systemd-hook",
+        "/usr/share/libalpm/scripts/mkinitcpio",
+        "/usr/share/libalpm/scripts/dkms",
+    ):
+        if command not in denied_commands:
+            fail(f"hooks.deny_commands must deny {command}")
+    skipped_scriptlets = set(hooks.get("skip_scriptlets", []))
+    for pattern in ("dkms", "*-dkms", "mkinitcpio", "mkinitcpio-*", "nvidia", "nvidia-*"):
+        if pattern not in skipped_scriptlets:
+            fail(f"hooks.skip_scriptlets must include {pattern}")
 
     for action in data.get("actions", []):
         if action.get("action") not in HOOK_ACTIONS:
@@ -106,6 +121,8 @@ def main() -> int:
         for operation in action.get("operations", []):
             if operation not in {"install", "upgrade", "remove", "replace"}:
                 fail(f"action {action.get('action')}: invalid operation {operation!r}")
+        if action.get("action") == "kernel-sync" and "remove" in action.get("operations", []):
+            fail("kernel-sync must not run on remove")
 
     digest = hashlib.sha256(POLICY.read_bytes()).hexdigest()
     text = PKGBUILD.read_text(encoding="utf-8")

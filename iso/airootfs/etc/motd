@@ -1,4 +1,4 @@
-Kavrion / X Linux live medium
+X live medium (Kavrion kernel)
 
 Run `xinstall` to install the system. The target boots the Kavrion kernel with
 an ext4 root filesystem, systemd-boot and a Kavrion Boot Image (UEFI only).

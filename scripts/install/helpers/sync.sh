@@ -12,10 +12,11 @@ x_copy_tree() {
 
 # Seeds <home> from <skel>: copies only what is missing, never overwriting user files.
 x_seed_home() {
-    local skel="$1" home="$2" p
+    local skel="$1" home="$2" p list
     [[ -d "$skel" ]] || return 0
     mkdir -p "$home"
-    while IFS= read -r p; do
+    list="$(cd "$skel" && find . -mindepth 1 | sort)"
+    printf '%s\n' "$list" | while IFS= read -r p; do
         [[ -z "$p" ]] && continue
         if [[ -e "$home/$p" ]]; then
             continue
@@ -25,16 +26,17 @@ x_seed_home() {
         else
             install -D -m 644 "$skel/$p" "$home/$p"
         fi
-    done < <(cd "$skel" && find . -mindepth 1 | sort)
+    done
 }
 
 # Syncs a dotfiles tree into <dest>; differing files are backed up first.
 x_sync_config() {
-    local src="$1" dest="$2" ts rel from to
+    local src="$1" dest="$2" ts rel from to list
     [[ -d "$src" ]] || return 0
     ts="${X_TS:-$(date +%Y%m%d%H%M%S)}"
     mkdir -p "$dest"
-    while IFS= read -r rel; do
+    list="$(cd "$src" && find . -mindepth 1 | sort)"
+    printf '%s\n' "$list" | while IFS= read -r rel; do
         [[ -z "$rel" ]] && continue
         from="$src/$rel"
         to="$dest/$rel"
@@ -49,5 +51,5 @@ x_sync_config() {
             mkdir -p "$(dirname "$to")"
             cp -p "$from" "$to"
         fi
-    done < <(cd "$src" && find . -mindepth 1 | sort)
+    done
 }

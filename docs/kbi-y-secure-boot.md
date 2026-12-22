@@ -5,8 +5,8 @@ siguiente oleada: [tpm2-diseno.md](tpm2-diseno.md).
 
 ## 1. KBI, stub y alcance de la firma
 
-- `kernel.preset` y `uki.conf` quedan como material de referencia del modelo
-  anterior basado en mkinitcpio; el flujo actual es `x kernel sync` (KBI).
+- `kernel.preset` y `uki.conf` están marcados como LEGADO/NO SOPORTADO
+  (mkinitcpio/UKI); el flujo actual es `x kernel sync` (KBI).
 - El KBI es el PE de Kavrion con una sección `.kavrion` (nombre lógico
   `.kavrion.initrd`) que contiene el initramfs oficial (`initramfs/init.c`).
 - El stub (`repos/kernel/src/bin/uefi.rs`) prefiere esa sección embebida y, si
@@ -16,9 +16,19 @@ siguiente oleada: [tpm2-diseno.md](tpm2-diseno.md).
   copia `/etc/resolv.conf` desde el initramfs a `/mnt/etc/resolv.conf` si
   existe (sin pisar el del sistema si falta) y ejecuta systemd con un `argv`
   de 3 entradas y `NULL` final.
-- `x kernel sync` escribe `<ESP>/loader/entries/kavrion.conf` con `efi` +
-  `options` y crea `loader.conf` si falta. El port Kavrion de `scripts/` no
-  incluye `xgen`; las generaciones/rollback quedan como integración futura.
+- `x kernel sync` construye el KBI en un temporal, lo verifica (MZ,
+  subsistema EFI, sección `.kavrion` y comparación del initramfs embebido) y
+  solo entonces lo instala; escribe `<ESP>/loader/entries/kavrion.conf` con
+  título `X (Kavrion <version>)`, `efi` + `options`, y un KBI anterior como
+  `kavrion-previous.conf` con `X (Kavrion previous <version>)`; `validate.sh`
+  rechaza títulos de entrada que contengan Linux o Arch. Conserva
+  `kavrion.conf.bak`/`loader.conf.bak`, crea/repara `current` y normaliza
+  `loader.conf` con `default kavrion.conf` y `timeout 0`. `--stage` escribe el
+  mismo árbol en `/var/lib/kavrion/boot-stage` con `PENDING`;
+  `x kernel rollback [--to VERSION]` cambia `current` y la entrada por defecto
+  a una versión anterior solo tras verificar su KBI. El port Kavrion de
+  `scripts/` no incluye `xgen`; las generaciones completas quedan como
+  integración futura.
 - Secure Boot autentica el PE que carga el firmware. Por tanto:
   - firmar el KBI cubre kernel e initramfs embebido en una sola imagen;
   - el `EFI/BOOT/initramfs.cpio` externo **no** está cubierto por la firma del
@@ -42,7 +52,7 @@ repos/kernel-packaging/sb-sign.sh keygen --dir cache/sb/keys
 - `keygen` crea el directorio con modo `0700` y las claves privadas con `0600`.
   No sobrescribe material existente sin `--force`; `--days` fija la validez.
 - Las claves generadas son **de laboratorio/desarrollo**. Nunca deben usarse en
-  producción ni en hardware real, ni commitearse. El `.gitignore` de la raíz
+  producción ni en hardware real, ni guardarse en el repositorio. El `.gitignore` de la raíz
   ignora `*.key`, pero no es la única protección: mantén las claves fuera de
   los repositorios (por ejemplo en `cache/sb/` para pruebas o en
   `/etc/kernel/secure-boot/` con permisos de root en una máquina de

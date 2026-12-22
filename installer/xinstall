@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Kavrion live installer entry point.
+# X live installer entry point.
 
 DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 if [[ ! -f "$DIR/installer.sh" && -f /usr/share/kavrion/installer/installer.sh ]]; then
     DIR=/usr/share/kavrion/installer
 fi
 export KAVRION_INSTALLER_DIR="$DIR"
+source "$DIR/guard.sh"
+kavrion_require_live_environment || exit 1
 if [[ "${KAVRION_AUTO:-0}" == "1" ]] || \
    grep -Eq '(^|[[:space:]])(kavrion\.auto=1|xauto=1)([[:space:]]|$)' /proc/cmdline 2>/dev/null; then
     exec bash "$DIR/autoinstall.sh" "$@"

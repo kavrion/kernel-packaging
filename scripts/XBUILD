@@ -22,10 +22,14 @@ urls = []
 package = """
 set -e
 install -d "$pkgdir/usr/share/kavrion/scripts" "$pkgdir/usr/bin"
-for d in bin install skel etc; do
+for d in bin install skel etc tools; do
   [ -d "$startdir/$d" ] || continue
   cp -a "$startdir/$d" "$pkgdir/usr/share/kavrion/scripts/"
 done
+if [ -d "$startdir/config" ]; then
+  install -d "$pkgdir/usr/share/x/config"
+  cp -a "$startdir/config/." "$pkgdir/usr/share/x/config/"
+fi
 find "$pkgdir/usr/share/kavrion/scripts/bin" \
      "$pkgdir/usr/share/kavrion/scripts/install" \
      -type f \\( -name '*.sh' -o -name x \\) -exec chmod 0755 {} +

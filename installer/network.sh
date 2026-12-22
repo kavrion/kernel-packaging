@@ -2,8 +2,14 @@
 # Early network setup for the live installer: Ethernet first, then WiFi.
 
 network_online() {
-    curl -fsSI --max-time 8 https://geo.mirror.pkgbuild.com/core/os/x86_64/core.db \
-        >/dev/null 2>&1
+    local url
+    for url in \
+        https://geo.mirror.pkgbuild.com/core/os/x86_64/core.db \
+        https://mirror.rackspace.com/archlinux/core/os/x86_64/core.db; do
+        curl -fsSI --max-time 8 "$url" >/dev/null 2>&1 && return 0
+        curl -fsS --max-time 8 -o /dev/null "$url" >/dev/null 2>&1 && return 0
+    done
+    return 1
 }
 
 network_ui_ok()   { printf 'ok: %s\n' "$*"; }
@@ -19,9 +25,17 @@ network_start_manager() {
     nmcli networking on >/dev/null 2>&1 || true
     nmcli radio wifi on >/dev/null 2>&1 || true
     command -v rfkill >/dev/null 2>&1 && rfkill unblock wifi >/dev/null 2>&1 || true
-    local i
+    local i dev
     for i in $(seq 1 15); do
-        nmcli -t general status >/dev/null 2>&1 && return 0
+        if nmcli -t general status >/dev/null 2>&1; then
+            # Kick DHCP on wired devices that NetworkManager did not auto-connect.
+            while IFS= read -r dev; do
+                [[ -n "$dev" ]] || continue
+                nmcli device connect "$dev" >/dev/null 2>&1 || true
+            done < <(nmcli -t -f DEVICE,TYPE device status 2>/dev/null |
+                awk -F: '$2 == "ethernet" { print $1 }')
+            return 0
+        fi
         sleep 1
     done
     return 1
@@ -66,7 +80,7 @@ network_connect_wifi() {
     rm -f /tmp/kavrion-wifi.log
     if network_wait_online 45; then
         X_WIFI_USED=1
-        X_WIFI_CONNECTION="$ssid"
+        export X_WIFI_CONNECTION="$ssid"
         network_ui_ok "Connected to '$ssid'"
         return 0
     fi
@@ -75,7 +89,8 @@ network_connect_wifi() {
 }
 
 network_autoinstall() {
-    [[ -f /run/cidata/x-install.json || -f /run/cidata/kavrion-install.json || "${X_AUTO:-0}" == "1" ]]
+    [[ -f /run/cidata/x-install.json || -f /run/cidata/kavrion-install.json ||
+       "${X_AUTO:-0}" == "1" || "${KAVRION_AUTO:-0}" == "1" ]]
 }
 
 network_setup() {
@@ -104,9 +119,14 @@ network_setup() {
         return 1
     fi
 
-    local i networks sel password_try
+    local i networks sel password_try netfile
+    local -a networks=()
     for ((i = 0; i < 3; i++)); do
-        mapfile -t networks < <(network_wifi_networks)
+        networks=()
+        netfile="$(mktemp)" || { network_ui_err "Could not create a temporary file"; return 1; }
+        network_wifi_networks > "$netfile"
+        mapfile -t networks < "$netfile"
+        rm -f "$netfile"
         if [[ "${#networks[@]}" -eq 0 ]]; then
             network_ui_warn "No WiFi networks detected"
             confirm_yes "Retry the scan?" y || break
@@ -140,5 +160,8 @@ network_persist_to_target() {
         [[ -f "$file" ]] || continue
         install -Dm600 "$file" "$dest/$(basename "$file")"
     done
+    # The target resolves DNS through NetworkManager (rc-manager=file), not
+    # through the live medium's nameserver, so do not copy /etc/resolv.conf.
+    rm -f "$target/etc/resolv.conf"
     echo "== WiFi connection copied to target"
 }

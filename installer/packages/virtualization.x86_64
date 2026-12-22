@@ -9,3 +9,6 @@ dnsmasq
 iptables
 swtpm
 dmidecode
+edk2-ovmf
+edk2-aarch64
+qemu-system-aarch64

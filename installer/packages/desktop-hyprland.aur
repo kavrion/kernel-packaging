@@ -1,0 +1,8 @@
+# Hyprland/equisdots packages that exist only in the AUR.
+# install.sh installs these with xpm-aur (normal user -> sudo xpm); offline
+# installs may use signed prebuilt .xp copies imported into the Kavrion repo.
+quickshell-git
+swayosd-git
+bibata-cursor-theme
+mpvpaper
+networkmanager-dmenu-git

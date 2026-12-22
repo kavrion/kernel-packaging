@@ -1,0 +1,1746 @@
+#!/usr/bin/env bash
+# ═══════════════════════════════════════════════════════════════════════════
+# equisdots · dots — meta installer and updater for the equisdots stack
+#
+# Manages the whole org desktop: palettes, theme-sync, davinci, shell,
+# hyprland, the plugin stack and xturing. Repos are cloned under
+# ~/.local/share/equisdots and their files are placed (or linked) into
+# ~/.config and ~/.local/bin.
+#
+# Usage: dots <command>
+#   setup      full install: system stack (sudo) + user payload, in one run
+#   install    clone/update every repo and place it in your system
+#   update     git pull every repo, re-apply and reload the running shell
+#   system     run the hyprland installer (packages, fonts, login, PAM, ...)
+#   doctor     check dependencies, clones and installed paths
+#   list       show repo status (present / missing / dirty)
+#   plugins    install and manage plugins (add [--all], remove, available,
+#              list, enable/disable, migrate) from the equisdots plugin registry
+#   uninstall  remove links and the updater timer (config files are kept)
+#
+# Remote bootstrap:
+#   bash <(curl -fsSL https://raw.githubusercontent.com/equisdots/dots/main/dots) setup
+# ═══════════════════════════════════════════════════════════════════════════
+set -euo pipefail
+
+# Original invocation (used to re-exec ourselves after a self-update) and the
+# hash of the running file (guards against pulling a new dots mid-run: bash
+# reads the script incrementally, so rewriting it while running is unsafe).
+ORIG_ARGS=("$@")
+SELF_PATH="$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"
+self_hash() { sha256sum "$SELF_PATH" 2>/dev/null | cut -d' ' -f1; }
+SELF_HASH="$(self_hash)"
+
+ORG="equisdots"
+BASE="${XDG_DATA_HOME:-$HOME/.local/share}/equisdots"
+CFG="${XDG_CONFIG_HOME:-$HOME/.config}"
+HYPR="$CFG/hypr"
+QS="$HYPR/scripts/quickshell"
+BIN="$HOME/.local/bin"
+REPOS=(dots palettes theme-sync davinci shell plugin-api plugin-sdk plugins nyx hyprland xturing login background)
+# Plugins that ship with the stack: deployed on every install/update through
+# the registry convention (no toggle write; the manifest's defaultEnabled
+# decides the state, so existing users keep the feature).
+DEFAULT_PLUGINS=(screenshots timex rss-reader clipboard quicknotes file-search sysmon keybinds)
+# Plugin hub (equisdots/plugins): the standard, the concentration folder and
+# the install registry. Cloned like any other repo; a copy of its registry.json
+# is what the shell's Plugins page reads to list available plugins.
+HUB="$BASE/plugins"
+REGISTRY="$HUB/registry.json"
+# Scene source. `background` is a content repo (scenes/ committed, wallpaper
+# images live in its release asset). It is cloned with the rest of the stack;
+# DOTS_SCENES_SOURCE can point at another checkout for tests/offline use.
+SCENES_SOURCE="${DOTS_SCENES_SOURCE:-$BASE/background}"
+# The plugin hub (standard, registry, plugin sources) tracks `main`. If the
+# local plugins checkout is still on the pre-merge `branch/experimental`, follow
+# it automatically so an in-progress experimental install keeps working; an
+# explicit override always wins:
+#   EQUISDOTS_PLUGIN_BRANCH=branch/experimental dots plugins add <id>
+if [[ -n "${EQUISDOTS_PLUGIN_BRANCH:-}" ]]; then
+    PLUGIN_BRANCH="$EQUISDOTS_PLUGIN_BRANCH"
+else
+    _plugins_head="$(git -C "$BASE/plugins" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+    if [[ "$_plugins_head" == "branch/experimental" ]]; then
+        PLUGIN_BRANCH="branch/experimental"
+    else
+        PLUGIN_BRANCH="main"
+    fi
+fi
+
+msg()  { printf '\033[1;34m::\033[0m %s\n' "$*"; }
+ok()   { printf '\033[1;32m ✓\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m !\033[0m %s\n' "$*"; }
+die()  { printf '\033[1;31m error:\033[0m %s\n' "$*" >&2; exit 1; }
+
+usage() {
+    cat <<'EOF'
+equisdots · dots — meta installer and updater for the equisdots stack
+
+Usage: dots <command>
+  setup      full install: system stack (sudo) + user payload, in one run
+  install    clone/update every repo and place it in your system
+  update     git pull every repo, re-apply and keep xwww at the pinned release
+  reset      forced clean reinstall of the payload from origin/main (user data kept)
+  system     run the hyprland installer (packages, fonts, login, PAM, xwww, ...)
+  doctor     check dependencies, clones and installed paths
+  list       show repo status (present / missing / dirty)
+  plugins    add [--all]/remove/available/list + enable/disable/migrate (install registry)
+  scenes     list/download/delete interactive scenes from background/
+  uninstall  remove links and the updater timer (config files are kept)
+
+Remote bootstrap:
+  bash <(curl -fsSL https://raw.githubusercontent.com/equisdots/dots/main/dots) setup
+EOF
+}
+
+fetch_repo() {
+    local name="$1" src="${2:-}" branch="${3:-main}" url
+    [[ -n "$src" ]] || src="$ORG/$name"
+    url="https://github.com/$src.git"
+    if [[ -d "$BASE/$name/.git" ]]; then
+        local dirty=0 head remote stamp
+        [[ -n "$(git -C "$BASE/$name" status --porcelain 2>/dev/null)" ]] && dirty=1
+        # Managed clones are read-only: fetch + hard reset also recovers from
+        # upstream force-pushes, where `pull --ff-only` would fail forever.
+        if git -C "$BASE/$name" fetch --depth 1 origin "$branch" --quiet 2>/dev/null; then
+            head="$(git -C "$BASE/$name" rev-parse HEAD 2>/dev/null || true)"
+            remote="$(git -C "$BASE/$name" rev-parse FETCH_HEAD 2>/dev/null || true)"
+            if [[ -n "$remote" && "$head" == "$remote" ]]; then
+                if [[ "$dirty" == 1 ]]; then
+                    warn "$name: local changes; remote unchanged; keeping checkout"
+                else
+                    ok "$name up to date"
+                fi
+            elif [[ "$dirty" == 1 ]]; then
+                stamp="$(date +%Y%m%d-%H%M%S)"
+                if git -C "$BASE/$name" stash push --include-untracked \
+                     -m "dots update $stamp" --quiet 2>/dev/null; then
+                    warn "$name: local changes stashed (recover: git -C $BASE/$name stash list/pop)"
+                    if git -C "$BASE/$name" reset --hard FETCH_HEAD --quiet; then
+                        ok "$name updated"
+                    else
+                        warn "$name: update failed; recover changes with: git -C $BASE/$name stash pop"
+                    fi
+                else
+                    warn "$name: local changes could not be stashed; keeping checkout"
+                fi
+            elif git -C "$BASE/$name" reset --hard FETCH_HEAD --quiet; then
+                ok "$name updated"
+            else
+                warn "$name: update failed; using the existing checkout"
+            fi
+        elif [[ "$name" == "plugins" && "$branch" != "main" ]] \
+             && git -C "$BASE/$name" fetch --depth 1 origin main --quiet 2>/dev/null \
+             && git -C "$BASE/$name" checkout -B main FETCH_HEAD --quiet; then
+            # The experimental plugin hub branch was merged into main and
+            # deleted upstream; follow the surviving default instead of
+            # warning on every update.
+            ok "$name updated (branch $branch is gone; switched to main)"
+        else
+            warn "$name: fetch failed (network?); using the existing checkout"
+        fi
+    else
+        mkdir -p "$BASE"
+        # Existing non-git copy (manual install): park it instead of failing.
+        if [[ -d "$BASE/$name" && ! -d "$BASE/$name/.git" ]]; then
+            mv "$BASE/$name" "$BASE/$name.pre-dots" && ok "$name: old copy -> $name.pre-dots"
+        fi
+        if git clone --depth 1 --branch "$branch" --recurse-submodules "$url" "$BASE/$name" --quiet; then
+            ok "$name cloned"
+        else
+            warn "$name: clone failed (network? git missing?)"
+            return 1
+        fi
+    fi
+    # A repo may ship git submodules. Keep them in sync with the checkout so
+    # the payload is complete before sync_repo rsyncs it into the live config.
+    if [[ -f "$BASE/$name/.gitmodules" ]]; then
+        if git -C "$BASE/$name" submodule sync --recursive >/dev/null 2>&1 \
+           && git -C "$BASE/$name" submodule update --init --recursive --quiet 2>/dev/null; then
+            ok "$name submodules"
+        else
+            warn "$name: submodule update failed (network?)"
+        fi
+    fi
+}
+
+sync_repo() {
+    local name="$1"
+    if [[ ! -d "$BASE/$name" ]]; then
+        warn "$name: not cloned; skipping (retry: dots install)"
+        return 0
+    fi
+    # Never deploy a clone with uncommitted changes: its payload can be older
+    # than the live files (or mixed), and the rsync below would downgrade them.
+    # fetch_repo already kept the checkout; keep the live system too.
+    if [[ -d "$BASE/$name/.git" ]] \
+       && [[ -n "$(git -C "$BASE/$name" status --porcelain 2>/dev/null)" ]]; then
+        warn "$name: local changes; skipping its payload (live files kept)"
+        warn "  reconcile: git -C $BASE/$name status  (commit, stash or park it)"
+        return 0
+    fi
+    case "$name" in
+        hyprland)
+            msg "hyprland: config -> $HYPR"
+            mkdir -p "$HYPR"
+            rsync -a --exclude 'docs/' --exclude '.git*' "$BASE/hyprland/config/hypr/" "$HYPR/"
+            # app configs shipped by this repo (rofi themes, dunst, cava)
+            for c in rofi dunst cava; do
+                if [[ -d "$BASE/hyprland/config/$c" ]]; then
+                    mkdir -p "$CFG/$c"
+                    rsync -a --exclude '.git*' "$BASE/hyprland/config/$c/" "$CFG/$c/"
+                fi
+            done
+            # helper scripts live at the repo root (qs_manager, volume, lock...)
+            mkdir -p "$HYPR/scripts"
+            rsync -a --exclude '.git*' "$BASE/hyprland/scripts/" "$HYPR/scripts/"
+            chmod +x "$HYPR/scripts"/*.sh 2>/dev/null || true
+            # purge legacy artifacts from the pre-equisdots layout: anything
+            # that no equisdots repo ships anymore must not stay behind.
+            rm -rf "$HYPR/scripts/themesync"
+            rm -f "$HYPR/scripts/theme-sync.sh" "$HYPR/scripts/sddm-colors.sh" \
+                  "$HYPR/sddm-colors.sh" "$HYPR/sddm-colors.qml"
+            # monthly dotfiles check (systemd --user timer, user-level)
+            if [[ -x "$HYPR/scripts/dotfiles-update.sh" ]] && command -v systemctl >/dev/null 2>&1; then
+                bash "$HYPR/scripts/dotfiles-update.sh" --install-timer >/dev/null 2>&1 || true
+            fi
+            # seed settings.json only when missing (never overwrite user config)
+            if [[ ! -f "$HYPR/settings.json" && -f "$HYPR/default_settings.json" ]]; then
+                cp "$HYPR/default_settings.json" "$HYPR/settings.json"
+                ok "settings.json seeded from default_settings.json"
+            fi
+            # settings.json is ALWAYS default_settings.json + the user's values:
+            #  1) migrate the pre-equisdots "dock" schema to the canonical "bar"
+            #  2) drop legacy keys nothing reads anymore
+            #  3) (re)apply the shipped defaults as the base (user values win;
+            #     user arrays such as bar.zones are kept as-is)
+            #  4) expand a leading "~" in wallpaperDir: the shipped default is
+            #     "~/.config/hypr/wallpapers" and the shell resolves the path
+            #     verbatim, so a literal tilde leaves the wallpaper picker empty
+            #     and every apply fails with "File not found: ~/...".
+            if [[ -f "$HYPR/settings.json" && -f "$HYPR/default_settings.json" ]] \
+               && command -v jq >/dev/null 2>&1; then
+                local tmp
+                tmp="$(mktemp)"
+                if jq --slurpfile def "$HYPR/default_settings.json" --arg home "$HOME" '
+                    (if (has("dock") and (has("bar") | not)) then .bar = .dock else . end)
+                    | del(.dock, .serpbar, .openGuideAtStartup, .topbarHelpIcon, .monitors)
+                    | $def[0] * .
+                    | (if ((.wallpaperDir // "") | startswith("~"))
+                       then .wallpaperDir = ($home + (.wallpaperDir | ltrimstr("~"))) else . end)
+                ' "$HYPR/settings.json" > "$tmp" 2>/dev/null; then
+                    mv "$tmp" "$HYPR/settings.json"
+                    ok "settings.json = defaults + user overrides"
+                else
+                    rm -f "$tmp"
+                    warn "settings.json could not be migrated (left untouched)"
+                fi
+            fi ;;
+        shell)
+            msg "shell: quickshell -> $QS"
+            mkdir -p "$QS"
+            # --delete with dock/ excluded: the shell directory is fully managed
+            # (legacy dock/topbar leftovers are purged) but the frozen palette
+            # path (dock/palettes) survives untouched and rsync doesn't warn
+            # trying to delete it.
+            rsync -a --delete --exclude '.git*' --exclude 'docs/' --exclude 'dock/' --exclude 'ui/plugins/' \
+                  --exclude 'core/sdk/' --exclude 'plugin-api.json' --exclude 'core/scripts/plugins_compat.sh' \
+                  --exclude 'plugins-registry.json' --exclude 'plugin-*.qml' \
+                  "$BASE/shell/" "$QS/"
+            find "$QS" -name '*.sh' -exec chmod +x {} + 2>/dev/null || true
+            # legacy pre-standard location (the old home of nyx's UI)
+            rm -rf "$QS/ui/nyx" ;;
+        plugin-api)
+            # The normative contract + the compat evaluator (equisdots/plugin-api),
+            # consumed by the shell scan and the hypr loader.
+            if [[ ! -f "$BASE/plugin-api/plugin-api.json" ]]; then
+                warn "plugin-api: payload missing in the clone (branch not merged?); skipping"
+                return 0
+            fi
+            msg "plugin-api -> $QS (plugin-api.json + compat evaluator)"
+            mkdir -p "$QS/core/scripts"
+            cp -f "$BASE/plugin-api/plugin-api.json" "$QS/plugin-api.json"
+            cp -f "$BASE/plugin-api/scripts/plugins_compat.sh" "$QS/core/scripts/plugins_compat.sh"
+            chmod +x "$QS/core/scripts/plugins_compat.sh" 2>/dev/null || true ;;
+        plugin-sdk)
+            # The runtime QML kit (equisdots/plugin-sdk); the shell imports it
+            # as `import "sdk"` from core/. Fingerprint: its api version must
+            # match the deployed plugin-api.json.
+            if [[ ! -d "$BASE/plugin-sdk/qml" ]]; then
+                warn "plugin-sdk: payload missing in the clone (branch not merged?); skipping"
+                return 0
+            fi
+            msg "plugin-sdk -> $QS/core/sdk (QML host kit)"
+            mkdir -p "$QS/core/sdk"
+            rsync -a --delete --exclude '.git*' "$BASE/plugin-sdk/qml/" "$QS/core/sdk/" ;;
+        plugins)
+            # The plugin hub (equisdots/plugins): the standard, the
+            # concentration folder and the install registry. It has no payload
+            # of its own; its registry copy feeds the shell's Plugins page
+            # (Available to install) and the CLI listings.
+            msg "plugins: registry -> $QS/plugins-registry.json"
+            deploy_registry_copy ;;
+        palettes)
+            msg "palettes -> $QS/dock/palettes"
+            mkdir -p "$QS/dock/palettes"
+            # Flat set + index.json (the panel's card model, consumed by the
+            # shell and editor) + the community/ subfolder, which the panel
+            # and theme-sync resolve through the index "path" entries. cp -f
+            # (no delete): user-created palettes and live editor edits
+            # survive updates.
+            cp -f "$BASE/palettes"/*.json "$QS/dock/palettes/" 2>/dev/null || true
+            for doc in LICENSE NOTICE ATTRIBUTION.md; do
+                [[ -f "$BASE/palettes/$doc" ]] && cp -f "$BASE/palettes/$doc" "$QS/dock/palettes/$doc" 2>/dev/null || true
+            done
+            if [[ -d "$BASE/palettes/community" ]]; then
+                mkdir -p "$QS/dock/palettes/community"
+                cp -f "$BASE/palettes/community"/*.json "$QS/dock/palettes/community/" 2>/dev/null || true
+                [[ -f "$BASE/palettes/community/README.md" ]] && cp -f "$BASE/palettes/community/README.md" "$QS/dock/palettes/community/README.md" 2>/dev/null || true
+            fi ;;
+        background)
+            msg "background: scenes source -> $BASE/background (no payload)" ;;
+        theme-sync)
+            mkdir -p "$BIN"
+            cat > "$BIN/theme-sync" <<WRAP
+#!/usr/bin/env bash
+# equisdots · theme-sync wrapper (engine lives in its own repo)
+exec "$BASE/theme-sync/theme-sync.sh" "\$@"
+WRAP
+            chmod +x "$BIN/theme-sync"
+            ok "theme-sync -> $BIN/theme-sync" ;;
+        davinci)
+            mkdir -p "$BIN"
+            local davinci_engine="$BASE/davinci/davinci.sh"
+            cat > "$BIN/davinci" <<WRAP
+#!/usr/bin/env bash
+# equisdots · davinci wrapper (kernel lives in its own repo)
+exec "$davinci_engine" "\$@"
+WRAP
+            chmod +x "$BIN/davinci"
+            ok "davinci -> $BIN/davinci" ;;
+        dots)
+            mkdir -p "$BIN"
+            cat > "$BIN/dots" <<WRAP
+#!/usr/bin/env bash
+# equisdots · dots wrapper (meta installer lives in its own repo)
+exec "$BASE/dots/dots" "\$@"
+WRAP
+            chmod +x "$BIN/dots"
+            ok "dots -> $BIN/dots" ;;
+        login)
+            msg "login: SDDM theme (installed system-wide by 'dots system')" ;;
+        xturing)
+            msg "xturing: terminal settings UI (rust build) -> $BIN/xturing"
+            if ! command -v cargo >/dev/null 2>&1; then
+                warn "xturing: cargo missing; skipping (run: dots system to install rust)"
+            else
+                # Build cache outside the managed clone: fetch_repo hard-resets
+                # the checkout on every update and rebuilds stay incremental.
+                local build_dir="${XDG_CACHE_HOME:-$HOME/.cache}/equisdots/xturing-build"
+                mkdir -p "$BIN" "$build_dir"
+                if CARGO_TARGET_DIR="$build_dir" cargo build --release --locked \
+                     --manifest-path "$BASE/xturing/Cargo.toml" --quiet; then
+                    install -m 0755 "$build_dir/release/xturing" "$BIN/xturing"
+                    ok "xturing -> $BIN/xturing"
+                else
+                    warn "xturing: build failed (rust toolchain present?); skipping"
+                fi
+            fi ;;
+        *)
+            # A repo that is itself a plugin (plugin.json at its root, e.g.
+            # nyx) deploys through the generic convention: the whole repo is
+            # the UI face (shell tree) and the runtime subset (manifest,
+            # hypr.lua, scripts/) goes to the registry. No per-plugin cases.
+            #
+            # Nyx is part of the base but starts disabled on a fresh Hyprland
+            # install; the seed is flipped once, only when neither plugin tree
+            # exists yet. Existing users keep their state (including installs
+            # that still hold the old mascots block in the core settings). The
+            # niri meta seeds Nyx from nyx/defaults.json and is unaffected.
+            if [[ -f "$BASE/$name/plugin.json" ]]; then
+                if [[ "$name" == "nyx" && ! -d "$HYPR/plugins/nyx" && ! -d "$QS/ui/plugins/nyx" ]]; then
+                    deploy_plugin "$name" "$BASE/$name" true
+                else
+                    deploy_plugin "$name" "$BASE/$name"
+                fi
+            fi ;;
+    esac
+}
+
+# Reload the running Quickshell instance after an update so a `dots update`
+# actually shows the new QML in the current session. Safe outside a graphical
+# session and when the shell is not running.
+reload_shell() {
+    local qsbin
+    [[ -n "${WAYLAND_DISPLAY:-}${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] || return 0
+    if command -v quickshell >/dev/null 2>&1; then
+        qsbin=quickshell
+    elif command -v qs >/dev/null 2>&1; then
+        qsbin=qs
+    else
+        return 0
+    fi
+    pgrep -f "Shell.qml" >/dev/null 2>&1 || return 0
+    if "$qsbin" -p "$QS/Shell.qml" ipc call main forceReload >/dev/null 2>&1; then
+        ok "shell reloaded"
+    else
+        warn "shell is running but could not be reloaded; restart: qs kill; qs -p $QS/Shell.qml &"
+    fi
+}
+
+cmd_install() {
+    local c r n=0
+    for c in git rsync; do
+        if ! command -v "$c" >/dev/null 2>&1; then
+            warn "dots install requires '$c' (run: dots system first)"
+            return 1
+        fi
+    done
+    for r in "${REPOS[@]}"; do
+        # The plugin hub tracks the plugin-standard branch (experimental phase);
+        # every other repo tracks main.
+        if [[ "$r" == "plugins" ]]; then
+            fetch_repo plugins "$ORG/plugins" "$PLUGIN_BRANCH" || true
+        else
+            fetch_repo "$r" || true
+        fi
+    done
+    # If this very script was just updated, restart with the new version so the
+    # old code never keeps running against a rewritten file.
+    if [[ -n "$SELF_HASH" && "$(self_hash)" != "$SELF_HASH" ]]; then
+        msg "dots was updated; restarting with the new version"
+        exec "$SELF_PATH" "${ORIG_ARGS[@]}"
+    fi
+    for r in "${REPOS[@]}"; do sync_repo "$r"; done
+    # Default plugins deploy through the same registry convention on every
+    # install/update (screenshots moved out of hyprland + shell in the F2
+    # cutover). No toggle is written: defaultEnabled keeps them on.
+    local pid
+    for pid in "${DEFAULT_PLUGINS[@]}"; do
+        plugins_add "$pid" true false || warn "plugins: default plugin $pid could not be deployed"
+    done
+    for r in "${REPOS[@]}"; do [[ -d "$BASE/$r" ]] && n=$((n + 1)); done
+    if [[ "$n" -eq 0 ]]; then
+        warn "no repo could be cloned (network/git?); nothing was installed"
+        return 1
+    fi
+    # Keep the version state (About / updater popup) aligned with the payload.
+    if [[ -f "$BASE/hyprland/updates.json" ]] && command -v jq >/dev/null 2>&1; then
+        local v
+        v="$(jq -r '.version // empty' "$BASE/hyprland/updates.json" 2>/dev/null)"
+        if [[ -n "$v" ]]; then
+            mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}"
+            printf 'LOCAL_VERSION="%s"\n' "$v" > "${XDG_STATE_HOME:-$HOME/.local/state}/equisdots-version"
+        fi
+    fi
+    ok "installed ($n/${#REPOS[@]} repos)"
+    reload_shell
+}
+
+# ── xwww: keep the wallpaper binaries at the pinned release ─────────────────
+# The pinned version is the default in scripts/install-xwww.sh (XWWW_VERSION
+# overrides it). The hyprland installer only installs xwww when it is missing,
+# so an existing older binary would survive `dots update`/`dots system`
+# forever; this checks the running binary and reinstalls when it differs.
+
+xwww_install_script() {
+    local script
+    for script in \
+        "$(dirname "$SELF_PATH")/scripts/install-xwww.sh" \
+        "$BASE/dots/scripts/install-xwww.sh"; do
+        [[ -f "$script" ]] && { printf '%s\n' "$script"; return 0; }
+    done
+    return 1
+}
+
+xwww_wanted_version() {
+    [[ -n "${XWWW_VERSION:-}" ]] && { printf '%s\n' "$XWWW_VERSION"; return 0; }
+    local script
+    script="$(xwww_install_script)" || return 1
+    sed -n 's/^VERSION="${XWWW_VERSION:-\([^}]*\)}"$/\1/p' "$script" 2>/dev/null | head -1 || true
+}
+
+xwww_installed_version() {
+    command -v xwww >/dev/null 2>&1 || return 0
+    xwww --version 2>/dev/null | awk '{print $2}' | head -1 || true
+}
+
+cmd_xwww() {
+    local script want have
+    if ! script="$(xwww_install_script)"; then
+        warn "xwww: scripts/install-xwww.sh not found; skipping"
+        return 0
+    fi
+    want="$(xwww_wanted_version || true)"
+    have="$(xwww_installed_version || true)"
+    if [[ -n "$want" && "v${have}" == "$want" ]]; then
+        ok "xwww $want"
+        return 0
+    fi
+    msg "xwww ${have:-missing} -> ${want:-pinned} (sudo: /usr/local/bin)"
+    if ! bash "$script"; then
+        warn "xwww: install failed (network/sudo?); keeping ${have:-none}"
+        return 1
+    fi
+}
+
+cmd_update() { cmd_install; cmd_xwww; }
+
+# ── reset: forced clean reinstall of the managed payload ─────────────────────
+# `update` re-fetches the clones and copies over the live files; a half-written
+# install, a file a repo no longer ships or a dirty managed clone (whose payload
+# is skipped by design) can survive that. `reset` removes the deployed files and
+# the managed clones first, then reinstalls everything from origin/main.
+#
+# User data is never touched: settings.json, config/ overrides, wallpapers/,
+# the palette store (dock/palettes, including community + editor edits),
+# display-config, idle-settings.json, README.md and the hyprland-backup-*
+# snapshots survive. The system stack (sudo) is out of scope: run `dots system`.
+
+reset_payload() {
+    msg "reset: purging the deployed payload (user data is preserved)"
+
+    # hypr scripts → managed, except the shell dir (holds the palette store).
+    if [[ -d "$HYPR/scripts" ]]; then
+        find "$HYPR/scripts" -mindepth 1 -maxdepth 1 ! -name quickshell \
+            -exec rm -rf {} + 2>/dev/null || true
+    fi
+
+    # shell → $QS: drop everything except the palette store (dock/).
+    if [[ -d "$QS" ]]; then
+        find "$QS" -mindepth 1 -maxdepth 1 ! -name dock -exec rm -rf {} + 2>/dev/null || true
+    fi
+
+    # hyprland → $HYPR: repo-shipped files only (Lua modules, idle config and
+    # the seeded defaults). settings.json, config/, wallpapers/,
+    # display-config*, idle-settings.json and backups stay untouched.
+    rm -f "$HYPR"/*.lua "$HYPR/hypridle.conf" "$HYPR/default_settings.json"
+
+    # app configs shipped by hyprland (rofi themes, dunst, cava): remove exactly
+    # the tracked files so an old copy cannot shadow the fresh one. Generated
+    # files (colors.rasi template, cava config, kitty/nvim themes) are
+    # re-created by the deploy + theme-sync below.
+    if [[ -d "$BASE/hyprland/.git" ]]; then
+        local rel app
+        while IFS= read -r rel; do
+            app="${rel#config/}"; app="${app%%/*}"
+            rm -f "$CFG/$app/$(basename "$rel")"
+        done < <(git -C "$BASE/hyprland" ls-files 'config/rofi' 'config/dunst' 'config/cava' 2>/dev/null)
+    fi
+}
+
+# The running dots checkout cannot be rewritten while bash is reading it.
+# Reset re-executes the fetched script from a temporary copy; that copy can
+# then replace the managed checkout without corrupting the running parser.
+reexec_reset_from_origin() {
+    [[ "${DOTS_RESET_REEXEC:-}" == "1" ]] && return 0
+    local repo="$BASE/dots" tmp
+    [[ -d "$repo/.git" ]] || return 0
+    if ! git -C "$repo" fetch --depth 1 origin main --quiet 2>/dev/null; then
+        warn "reset: could not fetch dots from origin/main; aborting before changing the system"
+        return 1
+    fi
+    tmp="$(mktemp "${TMPDIR:-/tmp}/dots-reset.XXXXXX")" || return 1
+    if ! git -C "$repo" show FETCH_HEAD:dots > "$tmp" 2>/dev/null; then
+        rm -f "$tmp"
+        warn "reset: could not read the fetched dots script; aborting"
+        return 1
+    fi
+    chmod +x "$tmp"
+    DOTS_RESET_REEXEC=1 exec bash "$tmp" reset
+}
+
+reset_clones() {
+    local r
+    for r in "${REPOS[@]}"; do
+        # The running checkout was already replaced by the re-exec above.
+        [[ "$r" == "dots" ]] && continue
+        if [[ -d "$BASE/$r" ]]; then
+            rm -rf "$BASE/$r"
+            ok "$r: clone dropped"
+        fi
+    done
+}
+
+cmd_reset() {
+    case "${1:-}" in
+        "") ;;
+        *) die "reset: no options (usage: dots reset)" ;;
+    esac
+    if ! reexec_reset_from_origin; then
+        return 1
+    fi
+    # The temporary copy is safe to run after replacing its own checkout.
+    if [[ "${DOTS_RESET_REEXEC:-}" == "1" && -d "$BASE/dots/.git" ]]; then
+        if git -C "$BASE/dots" reset --hard FETCH_HEAD --quiet 2>/dev/null; then
+            ok "dots: checkout replaced from origin/main"
+        else
+            warn "dots: could not replace the checkout; continuing with the fetched script"
+        fi
+    fi
+    reset_payload
+    reset_clones
+    cmd_install
+    # Palette-derived files (rofi colors, cava, kitty, nvim, starship) are
+    # regenerated so the desktop is consistent right after the reset.
+    if [[ -x "$BASE/theme-sync/theme-sync.sh" ]]; then
+        msg "reset: re-applying the active palette (theme-sync)"
+        if bash "$BASE/theme-sync/theme-sync.sh" >/dev/null 2>&1; then
+            ok "theme-sync re-applied"
+        else
+            warn "theme-sync failed; run 'theme-sync' manually after restarting the shell"
+        fi
+    fi
+    msg "reset done — restart the shell (qs kill; qs -p $QS/Shell.qml &)"
+}
+
+# One-shot full install. Payload first (no sudo, always lands), system stack
+# after. If git/rsync are missing the system stack runs first (it installs
+# them) and the payload is retried afterwards. Failures are reported but never
+# abort the other phase: a broken system step must not leave the desktop
+# without the shell, palettes, engines or wrappers.
+cmd_setup() {
+    if command -v git >/dev/null 2>&1 && command -v rsync >/dev/null 2>&1; then
+        cmd_install || warn "payload phase had errors (see above)"
+        cmd_system "$@" || warn "system phase failed — payload is installed. Log: ls -t /tmp/hyprland-install-*.log | head -1; retry with: dots system"
+    else
+        warn "git/rsync missing: running the system stack first (installs them), then the payload"
+        cmd_system "$@" || warn "system phase failed; trying the payload anyway"
+        cmd_install || warn "payload phase had errors (see above)"
+    fi
+    ok "setup finished — log out and pick Hyprland at the login screen"
+}
+
+cmd_system() {
+    msg "system stack: hyprland installer (packages, fonts, login theme, PAM, external configs)"
+    fetch_repo hyprland || true
+    if [[ ! -x "$BASE/hyprland/install.sh" ]]; then
+        warn "hyprland/install.sh not found (clone failed?)"
+        return 1
+    fi
+    # The guard tells install.sh that this run is under dots: the user payload
+    # (shell, palettes, engines) is deployed by cmd_install right after.
+    DOTS_SYSTEM_RUN=1 bash "$BASE/hyprland/install.sh" "$@"
+    # install.sh only installs xwww when it is missing: align an existing
+    # binary with the pinned release.
+    cmd_xwww
+}
+
+cmd_list() {
+    printf '%-12s %-10s %s\n' REPO STATE PATH
+    for r in "${REPOS[@]}"; do
+        local state="missing"
+        [[ -d "$BASE/$r/.git" ]] && state=$(git -C "$BASE/$r" status --porcelain | wc -l | xargs -I{} sh -c '[[ {} -eq 0 ]] && echo clean || echo dirty')
+        printf '%-12s %-10s %s\n' "$r" "$state" "$BASE/$r"
+    done
+}
+
+cmd_doctor() {
+    local fail=0
+    # Required by autostart / keybinds / scripts.
+    for c in git rsync hyprland qs jq curl python3 cava playerctl wl-paste cliphist \
+             brightnessctl pamixer kitty rofi xwww-daemon mpvpaper; do
+        if command -v "$c" >/dev/null 2>&1; then ok "$c"; else printf '\033[1;33m !\033[0m %s missing\n' "$c"; fail=1; fi
+    done
+    # Nice to have (their features degrade gracefully).
+    for c in grim slurp satty hyprpicker blueman-applet nm-applet gsettings cargo; do
+        if command -v "$c" >/dev/null 2>&1; then ok "$c"; else printf '\033[1;33m ~\033[0m %s optional, missing\n' "$c"; fi
+    done
+    if fc-match "Hack Nerd Font" 2>/dev/null | grep -qi "Hack Nerd Font"; then ok "Hack Nerd Font"; else printf '\033[1;33m !\033[0m Hack Nerd Font missing (glyphs will show as boxes)\n'; fail=1; fi
+    local want_xwww have_xwww
+    want_xwww="$(xwww_wanted_version || true)"
+    have_xwww="$(xwww_installed_version || true)"
+    if [[ -n "$want_xwww" && "v${have_xwww}" == "$want_xwww" ]]; then
+        ok "xwww $want_xwww (wallpaper daemon)"
+    else
+        printf '\033[1;33m !\033[0m xwww %s != %s (run: dots update, or scripts/install-xwww.sh)\n' \
+            "${have_xwww:-missing}" "${want_xwww:-unknown}"; fail=1
+    fi
+
+    # Repo clones (dots install).
+    local r
+    for r in "${REPOS[@]}"; do
+        if [[ -d "$BASE/$r/.git" ]]; then ok "$r clone"; else printf '\033[1;33m !\033[0m %s clone missing (run: dots install)\n' "$r"; fail=1; fi
+    done
+    # Dirty managed clones are never deployed by `dots update` (their payload
+    # could downgrade the live files); reconcile them so updates flow again.
+    for r in "${REPOS[@]}"; do
+        if [[ -d "$BASE/$r/.git" ]] && [[ -n "$(git -C "$BASE/$r" status --porcelain 2>/dev/null)" ]]; then
+            printf '\033[1;33m !\033[0m %s clone has local changes: payload skipped (commit, stash or park the clone)\n' "$r"; fail=1
+        fi
+    done
+
+    # Plugin identity integrity (local, no CI): registry duplicates, folder/
+    # manifest mismatches and runtime collisions (report) are never silent.
+    local rdups
+    rdups="$(registry_dups)"
+    if [[ -n "$rdups" ]]; then
+        printf '\033[1;33m !\033[0m registry duplicate ids: %s\n' "$rdups"; fail=1
+    else
+        ok "registry ids unique"
+    fi
+    local dd did mism=0
+    for root in "$HYPR/plugins" "$HYPR/plugins-user"; do
+        [[ -d "$root" ]] || continue
+        for dd in "$root"/*/; do
+            [[ -f "${dd}plugin.json" ]] || continue
+            did="$(jq -r '.id // empty' "${dd}plugin.json" 2>/dev/null || true)"
+            if [[ -n "$did" && "$(basename "${dd%/}")" != "$did" ]]; then
+                printf '\033[1;33m !\033[0m plugin folder/id mismatch: %s declares "%s"\n' "${dd%/}" "$did"
+                fail=1; mism=1
+            fi
+        done
+    done
+    [[ "$mism" = 0 ]] && ok "installed plugin folders match their ids"
+    local rpt="${XDG_CACHE_HOME:-$HOME/.cache}/equisdots/plugins-report.json"
+    if [[ -f "$rpt" ]] && jq -e . "$rpt" >/dev/null 2>&1; then
+        local ncoll
+        ncoll="$(jq -r '[.[] | select(.status == "collision")] | length' "$rpt" 2>/dev/null || echo 0)"
+        if [[ "${ncoll:-0}" -gt 0 ]]; then
+            while IFS=$'\t' read -r cid cerr; do
+                printf '\033[1;33m !\033[0m plugin id collision: %s (%s)\n' "$cid" "$cerr"
+            done < <(jq -r '.[] | select(.status == "collision") | [.id, .error] | @tsv' "$rpt" 2>/dev/null)
+            fail=1
+        else
+            ok "plugin ids unique (runtime report)"
+        fi
+    fi
+
+    # Installed payload (dots install).
+    local np nc
+    np="$(ls "$QS/dock/palettes"/*.json 2>/dev/null | wc -l)"
+    nc="$(ls "$QS/dock/palettes/community"/*.json 2>/dev/null | wc -l)"
+    if [[ "$np" -gt 0 && "$nc" -gt 0 && -f "$QS/dock/palettes/index.json" ]]; then
+        ok "palettes ($np flat + $nc community in $QS/dock/palettes)"
+    else
+        printf '\033[1;33m !\033[0m palettes incomplete in %s: flat=%s community=%s index.json=%s (run: dots install)\n' \
+            "$QS/dock/palettes" "$np" "$nc" "$([[ -f "$QS/dock/palettes/index.json" ]] && echo yes || echo no)"
+        fail=1
+    fi
+    for p in "$HYPR/hyprland.lua" "$QS/Shell.qml" "$QS/Lock.qml" "$QS/plugins-registry.json" "$QS/ui/plugins/timex/ui/TimexPopup.qml" "$QS/ui/plugins/timex/bar/Weather.qml" "$QS/ui/plugins/rss-reader/ui/RssReader.qml" "$QS/ui/plugins/clipboard/ui/ClipboardManager.qml" "$QS/ui/plugins/quicknotes/ui/QuickNotes.qml" "$QS/ui/plugins/file-search/ui/FileSearch.qml" "$QS/ui/plugins/screenshots/bar/Recording.qml" "$QS/ui/plugins/sysmon/bar/Sysmon.qml" "$QS/ui/plugins/nyx/front/MascotsOverlay.qml" "$HYPR/settings.json" "$HYPR/scripts/lock.sh" "$HYPR/hypridle.conf" "$BIN/davinci" "$BIN/theme-sync" "$BIN/dots" "$BIN/xturing"; do
+        [[ -e "$p" ]] && ok "$p" || printf '\033[1;33m !\033[0m %s missing (run: dots install)\n' "$p"
+    done
+
+    # Version gates: the config is Lua (Hyprland 0.55+) and the wrappers live
+    # in ~/.local/bin, which has to be reachable.
+    if command -v hyprland >/dev/null 2>&1; then
+        local hv
+        hv="$(hyprland --version 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1)"
+        if [[ -n "$hv" ]] && awk -v v="$hv" 'BEGIN { exit !(v + 0 >= 0.55) }'; then
+            ok "hyprland $hv (Lua config)"
+        else
+            printf '\033[1;33m !\033[0m hyprland < 0.55: config/hyprland.lua needs Lua support (update hyprland)\n'; fail=1
+        fi
+    fi
+    # Live Hyprland config diagnostics (0.57+): parse/range errors, deprecated
+    # keys and the legacy hyprland.conf decoy. These are best-effort: they are
+    # skipped when hyprctl is missing or no session is reachable.
+    if ! doctor_hyprland_config; then fail=1; fi
+    doctor_deprecated_config
+    doctor_legacy_conf
+    case ":$PATH:" in
+        *":$HOME/.local/bin:"*) ok "$HOME/.local/bin in PATH" ;;
+        *) printf '\033[1;33m !\033[0m %s not in PATH (dots/theme-sync/davinci unreachable; run: dots system)\n' "$HOME/.local/bin"; fail=1 ;;
+    esac
+
+    # System pieces: lock PAM service and the static login (SDDM) theme.
+    if [[ -f /etc/pam.d/quickshell ]] && grep -q "system-auth" /etc/pam.d/quickshell 2>/dev/null; then
+        ok "/etc/pam.d/quickshell (lock screen PAM)"
+    else
+        printf '\033[1;33m !\033[0m /etc/pam.d/quickshell missing system-auth (run: dots system)\n'; fail=1
+    fi
+    if [[ -f /etc/sddm.conf.d/10-x-theme.conf ]]; then ok "/etc/sddm.conf.d/10-x-theme.conf"; else printf '\033[1;33m !\033[0m /etc/sddm.conf.d/10-x-theme.conf missing (run: dots system)\n'; fail=1; fi
+    if [[ -f /usr/share/sddm/themes/x/Main.qml && ! -e /usr/share/sddm/themes/x/Colors.qml ]]; then
+        ok "login theme 'x' (static)"
+    elif [[ -f /usr/share/sddm/themes/x/Main.qml ]]; then
+        printf '\033[1;33m !\033[0m old palette-synced SDDM theme installed (run: dots system)\n'; fail=1
+    else
+        printf '\033[1;33m !\033[0m /usr/share/sddm/themes/x missing (run: dots system)\n'; fail=1
+    fi
+    # The theme only shows if SDDM is the active display manager.
+    local dm_name
+    dm_name="$(basename "$(readlink /etc/systemd/system/display-manager.service 2>/dev/null)")"
+    if [[ "$dm_name" == "sddm.service" ]]; then
+        ok "display-manager -> sddm.service"
+    else
+        printf '\033[1;33m !\033[0m active display manager is %s, not SDDM: the login theme will not show (run: dots system)\n' "${dm_name:-none}"; fail=1
+    fi
+
+    # Monthly updater timer (dots install / install.sh).
+    if systemctl --user is-active --quiet dotfiles-update.timer 2>/dev/null; then
+        ok "dotfiles-update.timer active"
+    else
+        printf '\033[1;33m ~\033[0m dotfiles-update.timer not active (run: dots install)\n'
+    fi
+    local unit_exec
+    unit_exec="$(systemctl --user show -p ExecStart --value dotfiles-update.service 2>/dev/null | grep -o '/[^ ;]*dotfiles-update\.sh' | head -1)"
+    if [[ -n "$unit_exec" && "$unit_exec" != "$HYPR/scripts/dotfiles-update.sh" && "$unit_exec" != "$BASE/hyprland/scripts/dotfiles-update.sh" ]]; then
+        printf '\033[1;33m ~\033[0m dotfiles-update.service points outside the install (%s); re-run: dots install\n' "$unit_exec"
+    fi
+
+    # Plugin compatibility (equisdots/plugin-api): fail if an ENABLED plugin is
+    # incompatible with the deployed host API.
+    if command -v jq >/dev/null 2>&1 && [[ -d "$HYPR/plugins" ]] && [[ -x "$QS/core/scripts/plugins_compat.sh" ]]; then
+        local pid pname pstate pcomp pdot
+        while IFS=$'\t' read -r pid pname _v _t pstate _d _tg pcomp; do
+            [[ -n "$pid" && "$pcomp" == "incompat" ]] || continue
+            if [[ "$pstate" == "enabled" ]]; then
+                printf '\033[31m ✗\033[0m plugin %s is incompatible but enabled (dots plugins disable %s)\n' "$pid" "$pid"
+                fail=1
+            else
+                printf '\033[1;33m ~\033[0m plugin %s is incompatible (disabled)\n' "$pid"
+            fi
+        done < <(plugins_scan 2>/dev/null | awk -F'\t' '!seen[$1]++')
+    fi
+    exit $fail
+}
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Plugins (equisdots plugin standard). Two sides:
+#
+#  - installed: folders with a plugin.json in $HYPR/plugins (managed by dots)
+#    + $HYPR/plugins-user (user, wins on id). Enable state = the plugin's
+#    toggle path in ITS OWN settings.json (plugin.json → "toggle", else
+#    "<scope>.enabled", else "plugins.<id>.enabled"; defaultEnabled fallback).
+#  - available: the install registry ($HUB/registry.json, equisdots/plugins)
+#    lists every known plugin and where it comes from. `dots plugins add`
+#    resolves a source (owner/repo + optional path), fetches it, deploys by
+#    the standard convention and enables it. A copy of the registry is
+#    deployed to $QS/plugins-registry.json so the shell's Plugins page can
+#    list available plugins (the installed scan never reads it).
+# ═══════════════════════════════════════════════════════════════════════════
+
+# Clone/refresh the hub and make sure the registry is on disk (also refreshes
+# the shell-visible copy).
+ensure_hub() {
+    if ! fetch_repo plugins "$ORG/plugins" "$PLUGIN_BRANCH"; then
+        [[ -f "$REGISTRY" ]] || die "plugins: cannot fetch the registry ($ORG/plugins); check the network"
+        warn "plugins: using the cached registry (fetch failed)"
+    fi
+    [[ -f "$REGISTRY" ]] || die "plugins: $REGISTRY not found in the hub clone"
+    registry_validate
+    deploy_registry_copy
+}
+
+# The shell's Plugins page reads this copy to list available plugins; the
+# installed scan stays discovery-driven (folder scan).
+deploy_registry_copy() {
+    [[ -f "$REGISTRY" ]] || return 0
+    mkdir -p "$QS"
+    cp -f "$REGISTRY" "$QS/plugins-registry.json"
+}
+
+# One registry entry -> "source<TAB>path" (path empty for repo-root plugins).
+registry_entry() { # <id>
+    [[ -f "$REGISTRY" ]] || return 0
+    jq -r --arg id "$1" '(.plugins // [])[] | select(.id == $id) | [.source, (.path // "")] | @tsv' \
+        "$REGISTRY" 2>/dev/null | head -1
+}
+
+# Registry duplicate ids, comma-separated (empty = ok). Local integrity check;
+# used by `plugins *` (fatal) and `doctor` (reported).
+registry_dups() {
+    [[ -f "$REGISTRY" ]] || return 0
+    jq -r '(.plugins // []) | group_by(.id) | map(select(length > 1) | .[0].id) | join(", ")' \
+        "$REGISTRY" 2>/dev/null || true
+}
+
+# The install index must be valid JSON with globally unique ids (no CI: this
+# is the install-time gate).
+registry_validate() {
+    [[ -f "$REGISTRY" ]] || return 0
+    jq -e . "$REGISTRY" >/dev/null 2>&1 || die "plugins: registry.json is not valid JSON ($REGISTRY)"
+    local dups
+    dups="$(registry_dups)"
+    [[ -z "$dups" ]] || die "plugins: registry has duplicate ids: $dups"
+}
+
+# Best-effort Hyprland version (for compat evaluation; empty = unverifiable).
+hyprland_version() {
+    local v="" bin
+    if command -v hyprctl >/dev/null 2>&1; then
+        v="$(hyprctl version 2>/dev/null | grep -oE 'v?[0-9]+\.[0-9]+\.[0-9]+' | head -1 | tr -d 'v')"
+    fi
+    if [[ -z "$v" ]]; then
+        for bin in Hyprland hyprland; do
+            command -v "$bin" >/dev/null 2>&1 || continue
+            v="$("$bin" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
+            [[ -n "$v" ]] && break
+        done
+    fi
+    printf '%s' "$v"
+}
+
+# True when hyprctl output means there is no live compositor to talk to
+# (missing instance signature, no socket, refused connection, timeout).
+hyprctl_no_session() { # <output>
+    case "$1" in
+        *"Couldn't connect"*|*"Could not connect"*|*"Unable to connect"*|\
+        *"HYPRLAND_INSTANCE_SIGNATURE"*|*"no Hyprland instance"*|\
+        *"XDG_RUNTIME_DIR"*|*"Connection refused"*)
+            return 0 ;;
+    esac
+    return 1
+}
+
+# Live parse/range errors from `hyprctl configerrors` (Hyprland 0.57+). The
+# call is bounded by a timeout and skipped without a live session; returns 1
+# only when the compositor reports real config errors.
+doctor_hyprland_config() {
+    command -v hyprctl >/dev/null 2>&1 || return 0
+    local out rc=0
+    out="$(timeout 5 hyprctl configerrors 2>&1)" || rc=$?
+    # No session (or a silent timeout/failure): nothing to report.
+    if hyprctl_no_session "$out"; then
+        return 0
+    fi
+    if [[ "$rc" -eq 126 || "$rc" -eq 127 ]]; then
+        return 0
+    fi
+    if [[ "$rc" -ne 0 && -z "$out" ]]; then
+        return 0
+    fi
+    if [[ -z "$out" ]]; then
+        ok "hyprctl configerrors (no parse errors)"
+    else
+        printf '\033[31m ✗\033[0m hyprctl configerrors (fix these first):\n'
+        printf '%s\n' "$out" | awk 'NR <= 5 { print "    " $0 }'
+        return 1
+    fi
+    return 0
+}
+
+# Deprecated keys still in use (Hyprland 0.57+): `deprecated-config` prints
+# "all good!" when clean. Silent without a live session; never fatal.
+doctor_deprecated_config() {
+    command -v hyprctl >/dev/null 2>&1 || return 0
+    local out rc=0
+    out="$(timeout 5 hyprctl deprecated-config 2>&1)" || rc=$?
+    if [[ "$rc" -ne 0 ]] || hyprctl_no_session "$out"; then
+        return 0
+    fi
+    if [[ -z "$out" || "$out" == "all good!" ]]; then
+        ok "hyprctl deprecated-config (clean)"
+    else
+        printf '\033[1;33m ~\033[0m deprecated config keys in use:\n'
+        printf '%s\n' "$out" | awk 'NR <= 10 { print "    " $0 }'
+    fi
+    return 0
+}
+
+# Hyprland 0.57+ ignores hyprland.conf entirely: a leftover file is a decoy
+# and edits to it silently do nothing. Warn only when the version is known.
+doctor_legacy_conf() {
+    local v
+    v="$(hyprland_version 2>/dev/null || true)"
+    [[ -n "$v" ]] || return 0
+    awk -v v="$v" 'BEGIN { exit !(v + 0 >= 0.57) }' || return 0
+    if [[ -f "$HYPR/hyprland.conf" ]]; then
+        printf '\033[1;33m ~\033[0m %s is not loaded by hyprland %s; use hyprland.lua\n' \
+            "$HYPR/hyprland.conf" "$v"
+    fi
+    return 0
+}
+
+# Compatibility verdict for one manifest (ok|warn|incompat); fails open when
+# the evaluator or the versions are unavailable (see equisdots/plugin-api).
+plugin_compat() { # <plugin.json path>
+    local f="$1" tool="$QS/core/scripts/plugins_compat.sh" c out
+    local host_api="" shell_version=""
+    [[ -f "$f" && -x "$tool" ]] || { printf 'ok'; return 0; }
+    c="$(jq -c '.compat // empty' "$f" 2>/dev/null || true)"
+    [[ -n "$c" ]] || { printf 'ok'; return 0; }
+    if [[ -f "$QS/plugin-api.json" ]]; then
+        host_api="$(jq -r '.api // empty' "$QS/plugin-api.json" 2>/dev/null || true)"
+        shell_version="$(jq -r '.shell // empty' "$QS/plugin-api.json" 2>/dev/null || true)"
+    fi
+    out="$(HOST_API="$host_api" SHELL_VERSION="$shell_version" \
+           HYPRLAND_VERSION="$(hyprland_version)" \
+           bash "$tool" <<<"$c" 2>/dev/null || true)"
+    printf '%s' "${out:-}" | jq -r '.state // "ok"' 2>/dev/null || printf 'ok'
+}
+
+# The plugin's effective settings toggle, resolved like the shell scanner:
+# manifest "toggle", else "<scope>.enabled", else "plugins.<id>.enabled".
+plugin_toggle_of() { # <plugin.json path> <id>
+    local t="" s=""
+    if [[ -f "$1" ]]; then
+        t="$(jq -r '.toggle // empty' "$1" 2>/dev/null || true)"
+        s="$(jq -r '.scope // empty' "$1" 2>/dev/null || true)"
+    fi
+    [[ -n "$t" ]] || t="${s:-plugins.$2}.enabled"
+    printf '%s' "$t"
+}
+
+# Write one toggle atomically into the plugin's OWN settings file. The core
+# settings.json is never touched here: the shell resolves enablement from
+# <plugin>/settings.json (manifest toggle, scope or plugins.<id>).
+plugin_write_toggle() { # <plugin dir> <toggle path> <true|false>
+    local dir="$1" toggle="$2" val="$3" f path tmp
+    [[ -n "$dir" && -n "$toggle" ]] || return 1
+    f="$dir/settings.json"
+    mkdir -p "$dir" || return 1
+    if [[ -s "$f" ]]; then
+        jq -e . "$f" >/dev/null 2>&1 || {
+            warn "plugin $(basename "$dir"): invalid $f"
+            return 1
+        }
+    else
+        printf '{}\n' > "$f" || return 1
+    fi
+    path="$(jq -nc --arg t "$toggle" '$t | split(".")')"
+    tmp="$(mktemp "$f.tmp.XXXXXX")" || return 1
+    if jq --argjson p "$path" --argjson v "$val" 'setpath($p; $v)' "$f" > "$tmp" 2>/dev/null; then
+        mv "$tmp" "$f"
+    else
+        rm -f "$tmp"
+        warn "plugin $(basename "$dir"): could not write $toggle"
+        return 1
+    fi
+}
+
+# True when the effective toggle key already exists in the plugin's settings
+# file (its value may be true or false). Used by `add --all` to preserve the
+# state of a partial install while still disabling brand-new ones.
+plugin_toggle_exists() { # <plugin dir> <toggle path>
+    local dir="$1" toggle="$2" f="$1/settings.json"
+    [[ -f "$f" ]] || return 1
+    jq -e --arg t "$toggle" \
+        '(try getpath($t | split(".")) catch null) != null' \
+        "$f" >/dev/null 2>&1
+}
+
+# Deploy by the standard convention (equisdots/plugins → docs/plugins.md §6):
+#   whole plugin   -> the shell tree UI face  ($QS/ui/plugins/<id>)
+#   runtime subset -> the registry            ($HYPR/plugins/<id>:
+#                                               plugin.json, hypr.lua, scripts/)
+deploy_plugin() { # <id> <source dir> [disable_on_seed]
+    local id="$1" src="$2" disable_on_seed="${3:-false}"
+    [[ -f "$src/plugin.json" ]] || die "plugins: no plugin.json in $src"
+    # Id integrity (local, no CI): the fetched manifest must declare exactly
+    # the requested id — a source can never be deployed under another identity.
+    local srcid
+    srcid="$(jq -r '.id // empty' "$src/plugin.json" 2>/dev/null || true)"
+    [[ "$srcid" = "$id" ]] || die "plugin $id: source declares id '${srcid:-<missing>}' (refusing to deploy under the wrong identity)"
+    msg "plugin $id: UI -> $QS/ui/plugins/$id"
+    mkdir -p "$QS/ui/plugins/$id" || return 1
+    rsync -a --delete --exclude '.git*' --exclude 'docs/' "$src/" "$QS/ui/plugins/$id/" || return 1
+    mkdir -p "$HYPR/plugins/$id" || return 1
+    cp -f "$src/plugin.json" "$HYPR/plugins/$id/" || return 1
+    if [[ -f "$src/hypr.lua" ]]; then
+        cp -f "$src/hypr.lua" "$HYPR/plugins/$id/" || return 1
+    fi
+    if [[ -d "$src/scripts" ]]; then
+        msg "plugin $id: runtime -> $HYPR/plugins/$id (manifest + hypr.lua + scripts)"
+        mkdir -p "$HYPR/plugins/$id/scripts" || return 1
+        rsync -a --delete --exclude '.git*' "$src/scripts/" "$HYPR/plugins/$id/scripts/" || return 1
+        find "$HYPR/plugins/$id/scripts" -name '*.sh' -exec chmod +x {} + 2>/dev/null || true
+    fi
+    # Plugin-owned settings: the plugin's settings live in ITS OWN file
+    # ($HYPR/plugins/<id>/settings.json), never mixed into the core settings.json.
+    # The manifest's "defaults" fragment is shipped here and seeds the plugin's
+    # settings file ONCE (only when missing). The deploy never overwrites it, so
+    # user values survive.
+    local defs
+    defs="$(jq -r '.defaults // empty' "$src/plugin.json" 2>/dev/null || true)"
+    if [[ -n "$defs" && -f "$src/$defs" ]]; then
+        cp -f "$src/$defs" "$HYPR/plugins/$id/defaults.json" || return 1
+        if [[ ! -f "$HYPR/plugins/$id/settings.json" ]]; then
+            cp -f "$src/$defs" "$HYPR/plugins/$id/settings.json" || return 1
+            # Base-install policy (Hyprland): Nyx is installed but disabled on
+            # a fresh machine. Only the seeded file is touched, so a later
+            # install/update never flips a user's choice.
+            if [[ "$disable_on_seed" == true ]]; then
+                local seed_tmp seed_toggle seed_path
+                seed_toggle="$(plugin_toggle_of "$src/plugin.json" "$id")"
+                seed_path="$(jq -nc --arg t "$seed_toggle" '$t | split(".")')"
+                seed_tmp="$(mktemp "$HYPR/plugins/$id/settings.json.tmp.XXXXXX")"
+                if jq --argjson p "$seed_path" 'setpath($p; false)' \
+                      "$HYPR/plugins/$id/settings.json" > "$seed_tmp" 2>/dev/null; then
+                    mv "$seed_tmp" "$HYPR/plugins/$id/settings.json"
+                else
+                    rm -f "$seed_tmp"
+                    warn "plugin $id: could not disable the seeded toggle; leaving it enabled"
+                fi
+            fi
+            ok "plugin $id: settings.json seeded from $defs"
+        fi
+    fi
+    # Standalone entries (manifest "standalone"): one root-level launcher per
+    # entry. The launcher imports the entry's directory (relative to the shell
+    # tree root) and instantiates it, so the entry runs with the shell tree as
+    # the config root and may import the core kit. Stale launchers for this id
+    # are removed first (idempotent redeploys).
+    rm -f "$QS/plugin-$id-"*.qml 2>/dev/null || true
+    local entry edir ebase rel
+    while IFS= read -r entry; do
+        [[ -n "$entry" ]] || continue
+        edir="$(dirname "$entry")"
+        [[ "$edir" == "." ]] && edir=""
+        ebase="$(basename "$entry" .qml)"
+        rel="ui/plugins/$id"
+        [[ -n "$edir" ]] && rel="$rel/$edir"
+        cat > "$QS/plugin-$id-$ebase.qml" <<LAUNCH || return 1
+// generated by dots — standalone entry for plugin $id ($entry)
+import "./$rel"
+
+$ebase { }
+LAUNCH
+    done < <(jq -r '(.standalone // [])[]' "$src/plugin.json" 2>/dev/null)
+}
+
+# TSV: id, name, version, type, state, dir, toggle, compat (user dir first: wins).
+# Enablement comes from the plugin's OWN settings.json, exactly like the shell
+# scanner: manifest toggle -> <scope>.enabled -> plugins.<id>.enabled, with
+# defaultEnabled as the fallback. The core settings.json is not read here.
+plugins_scan() {
+    local pset d e comp
+    for d in "$HYPR/plugins-user" "$HYPR/plugins"; do
+        [[ -d "$d" ]] || continue
+        for e in "$d"/*/; do
+            [[ -f "${e}plugin.json" ]] || continue
+            pset='{}'
+            if [[ -f "${e}settings.json" ]]; then
+                pset="$(jq -c . "${e}settings.json" 2>/dev/null || echo '{}')"
+                [ -n "$pset" ] || pset='{}'
+            fi
+            comp="$(plugin_compat "${e}plugin.json")"
+            jq -r --arg base "${e%/}" --argjson pset "$pset" --arg comp "$comp" '
+                . as $m
+                | select(($m.id // "") != "")
+                | ($m.scope // ("plugins." + $m.id)) as $scope
+                | ($m.toggle // ($scope + ".enabled")) as $t
+                | ($t | split(".")) as $p
+                | (try ($pset | getpath($p)) catch null) as $v
+                | [ $m.id, ($m.name // $m.id), ($m.version // "-"), ($m.type // "-"),
+                    (if (if $v == null then ($m.defaultEnabled // false) else ($v == true) end)
+                     then "enabled" else "disabled" end),
+                    $base, $t, $comp ] | @tsv' "${e}plugin.json" 2>/dev/null || true
+        done
+    done
+}
+
+# Remove the legacy core-setting mirrors (settings.json -> plugins.<id>.enabled).
+# Enablement belongs to the plugin's own settings file; `plugins.<id>.config`
+# stays because the shell uses it for the settings-page switch. Idempotent and
+# content-compared, so it never rewrites an already-clean file.
+plugin_migrate_legacy() {
+    local f="$HYPR/settings.json" tmp
+    [[ -f "$f" ]] || return 0
+    jq -e . "$f" >/dev/null 2>&1 || return 0
+    jq -e '(.plugins? // {}) | type == "object"' "$f" >/dev/null 2>&1 || return 0
+    tmp="$(mktemp "$f.tmp.XXXXXX")" || return 1
+    if jq '
+        if (.plugins? // null) == null then .
+        else
+          .plugins |= (
+            with_entries(
+              if (.value | type) == "object" then .value |= del(.enabled) else . end
+            )
+            | with_entries(select(.value != {}))
+          )
+          | if (.plugins? // null) == {} then del(.plugins) else . end
+        end
+    ' "$f" > "$tmp" 2>/dev/null; then
+        if cmp -s "$f" "$tmp"; then
+            rm -f "$tmp"
+        else
+            mv "$tmp" "$f"
+        fi
+    else
+        rm -f "$tmp"
+        warn "plugins: could not clean legacy toggles from $f"
+        return 1
+    fi
+}
+
+cmd_plugins() {
+    command -v jq >/dev/null 2>&1 || die "plugins: jq is required"
+    plugin_migrate_legacy || true
+    local sub="${1:-list}"
+    case "$sub" in
+        list|"")
+            local rows
+            rows="$(plugins_scan | awk -F'\t' '!seen[$1]++')"
+            if [[ -z "$rows" ]]; then
+                msg "no plugins installed ($HYPR/plugins, $HYPR/plugins-user)"
+                return 0
+            fi
+            printf '\n  %-14s %-22s %-7s %-6s %-10s %s\n' "ID" "NAME" "VERSION" "TYPE" "STATE" "COMPAT"
+            local id name ver type state _dir _toggle comp
+            while IFS=$'\t' read -r id name ver type state _dir _toggle comp; do
+                printf '  %-14s %-22s %-7s %-6s %-10s %s\n' "$id" "$name" "$ver" "$type" "$state" "${comp:-ok}"
+            done <<< "$rows"
+            printf '\n' ;;
+        available)
+            ensure_hub
+            local installed id name source state
+            installed=" $(plugins_scan | awk -F'\t' '!seen[$1]++ {printf "%s ", $1}')"
+            printf '\n  %-14s %-24s %-30s %s\n' "ID" "NAME" "SOURCE" "STATE"
+            while IFS=$'\t' read -r id name source; do
+                state="available"
+                case "$installed" in *" $id "*) state="installed" ;; esac
+                printf '  %-14s %-24s %-30s %s\n' "$id" "$name" "$source" "$state"
+            done < <(jq -r '(.plugins // [])[] | [.id, (.name // .id), .source] | @tsv' "$REGISTRY")
+            printf '\n' ;;
+        add)
+            shift
+            local id="" all=false no_enable=false force=false
+            while [[ $# -gt 0 ]]; do
+                case "$1" in
+                    --all)       all=true ;;
+                    --no-enable) no_enable=true ;;
+                    --force)     force=true ;;
+                    -*)          die "plugins add: unknown option: $1 (usage: dots plugins add <id> [--no-enable] [--force] | --all [--force])" ;;
+                    *)
+                        [[ -z "$id" ]] || die "plugins add: expected one plugin id (or --all)"
+                        id="$1" ;;
+                esac
+                shift
+            done
+            if [[ "$all" == true ]]; then
+                [[ -z "$id" ]] || die "plugins add: --all does not take a plugin id"
+                plugins_add_all "$force"
+            else
+                [[ -n "$id" ]] || die "usage: dots plugins add <id> [--no-enable] [--force] | --all [--force]"
+                plugins_add "$id" "$no_enable" "$force"
+            fi ;;
+        remove)
+            plugins_remove "${2:-}" ;;
+        migrate)
+            plugin_migrate_legacy \
+                && ok "plugins: legacy toggles cleaned (plugin settings are the source of truth)" ;;
+        enable|disable)
+            local id="${2:-}" val=false row dir toggle comp="" force=false
+            [[ -n "$id" ]] || die "usage: dots plugins enable|disable <id>"
+            [[ "${3:-}" == "--force" ]] && force=true
+            [[ "$sub" == "enable" ]] && val=true
+            row="$(plugins_scan | awk -F'\t' -v id="$id" '$1 == id { print; exit }')"
+            [[ -n "$row" ]] || die "plugins: unknown plugin: $id"
+            dir="$(cut -f6 <<< "$row")"
+            toggle="$(cut -f7 <<< "$row")"
+            comp="$(cut -f8 <<< "$row")"
+            if [[ "$val" == "true" && "$comp" == "incompat" && "$force" != "true" ]]; then
+                die "plugins: $id is incompatible with this host (re-run with --force to override)"
+            fi
+            plugin_write_toggle "$dir" "$toggle" "$val" \
+                || die "plugins: could not write $toggle for $id"
+            if [[ "$val" == "true" ]]; then ok "plugin $id: enabled"; else ok "plugin $id: disabled"; fi
+            if command -v hyprctl >/dev/null 2>&1; then
+                hyprctl reload >/dev/null 2>&1 || true
+            fi ;;
+        *) die "plugins: unknown subcommand (list|available|add|remove|enable|disable|migrate)" ;;
+    esac
+}
+
+# ── plugins add: resolve → fetch → deploy by convention → enable ────────────
+plugins_add() { # <id> <no_enable true|false> <force true|false>
+    local id="$1" no_enable="$2" force="$3"
+    local entry source repo path srcdir comp toggle
+    ensure_hub
+    entry="$(registry_entry "$id" || true)"
+    [[ -n "$entry" ]] || die "plugins: unknown plugin: $id (see: dots plugins available)"
+    IFS=$'\t' read -r source path <<< "$entry"
+    repo="${source#*/}"
+    if [[ "$repo" == "$source" ]]; then
+        die "plugins: invalid source '$source' for $id (expected owner/repo)"
+    fi
+    msg "plugin $id: source $source${path:+ (path: $path)}"
+    fetch_repo "$repo" "$source" "$PLUGIN_BRANCH" || die "plugins: could not fetch $source"
+    srcdir="$BASE/$repo${path:+/$path}"
+    [[ -f "$srcdir/plugin.json" ]] || die "plugins: no plugin.json at $source${path:+ → $path}"
+    comp="$(plugin_compat "$srcdir/plugin.json")"
+    case "$comp" in
+        incompat)
+            if [[ "$force" == true ]]; then
+                warn "plugin $id: incompatible with this host; installing anyway (--force)"
+            else
+                die "plugins: $id is incompatible with this host (re-run with --force to override)"
+            fi ;;
+        warn) warn "plugin $id: compatibility could not be fully verified" ;;
+    esac
+    deploy_plugin "$id" "$srcdir"
+    if [[ "$no_enable" != true ]]; then
+        toggle="$(plugin_toggle_of "$srcdir/plugin.json" "$id")"
+        plugin_write_toggle "$HYPR/plugins/$id" "$toggle" true \
+            || die "plugin $id: could not write $toggle=true"
+        ok "plugin $id: enabled ($toggle = true)"
+    fi
+    if command -v hyprctl >/dev/null 2>&1; then hyprctl reload >/dev/null 2>&1 || true; fi
+    ok "plugin $id installed"
+}
+
+# ── plugins add --all: install every MISSING registry plugin ────────────────
+# Already-installed plugins (managed or user-owned) are skipped and left
+# untouched; a partially installed managed plugin is repaired. New plugins are
+# installed disabled; the toggle is written AFTER deploy so the plugin's
+# defaults seed first, and a failed toggle write rolls a new install back.
+# Each deploy runs isolated: one failure is reported and the rest install.
+# Re-running the command retries only the missing/failed plugins.
+plugins_add_all() { # <force true|false>
+    local force="$1"
+    # Fail before touching anything: a missing core settings file would make
+    # every new plugin's toggle write fail halfway through the batch.
+    [[ -f "$HYPR/settings.json" ]] || die "plugins: $HYPR/settings.json not found (run: dots install)"
+    jq -e . "$HYPR/settings.json" >/dev/null 2>&1 || die "plugins: $HYPR/settings.json is not valid JSON"
+    command -v rsync >/dev/null 2>&1 || die "plugins: rsync is required for --all"
+    ensure_hub
+
+    local -a ids=()
+    mapfile -t ids < <(jq -r '(.plugins // [])[].id' "$REGISTRY" 2>/dev/null)
+    (( ${#ids[@]} > 0 )) || die "plugins: the registry has no entries ($REGISTRY)"
+
+    # Pass 1: classify without fetching anything. User plugins win; a managed
+    # install counts only when both halves (runtime manifest + UI face) exist,
+    # so a previous half-finished install is repaired instead of ignored.
+    local id has_runtime has_ui
+    local -a missing=()
+    local already_count=0 user_kept=0
+    for id in "${ids[@]}"; do
+        if [[ -f "$HYPR/plugins-user/$id/plugin.json" ]]; then
+            ok "plugin $id: user plugin, left untouched"
+            user_kept=$((user_kept + 1))
+            continue
+        fi
+        has_runtime=false; has_ui=false
+        if [[ -f "$HYPR/plugins/$id/plugin.json" ]]; then has_runtime=true; fi
+        if [[ -d "$QS/ui/plugins/$id" ]]; then has_ui=true; fi
+        if [[ "$has_runtime" == true && "$has_ui" == true ]]; then
+            ok "plugin $id: already installed, skipped"
+            already_count=$((already_count + 1))
+            continue
+        fi
+        missing+=("$id")
+    done
+    if (( ${#missing[@]} == 0 )); then
+        ok "plugins: nothing to install ($already_count already installed, $user_kept user-owned)"
+        return 0
+    fi
+
+    # Fetch only the sources needed by missing plugins, once per repo (the hub
+    # hosts most entries; nyx and timex live in their own repos).
+    local src repo
+    while IFS= read -r src; do
+        [[ -n "$src" ]] || continue
+        repo="${src#*/}"
+        if [[ "$repo" == "$src" ]]; then
+            warn "plugins: invalid source '$src' in the registry; its plugins will be skipped"
+            continue
+        fi
+        fetch_repo "$repo" "$src" "$PLUGIN_BRANCH" \
+            || warn "plugins: could not fetch $src (using the existing checkout)"
+    done < <(for id in "${missing[@]}"; do
+                 registry_entry "$id" | cut -f1
+             done | sed '/^$/d' | sort -u)
+
+    # Pass 2: install/repair only the missing plugins.
+    local path srcid srcdir comp toggle is_new
+    local installed_count=0 repaired_count=0 skipped=0 failed=0
+    for id in "${missing[@]}"; do
+        has_runtime=false; has_ui=false
+        if [[ -f "$HYPR/plugins/$id/plugin.json" ]]; then has_runtime=true; fi
+        if [[ -d "$QS/ui/plugins/$id" ]]; then has_ui=true; fi
+
+        src=""; path=""
+        IFS=$'\t' read -r src path < <(registry_entry "$id") || true
+        repo="${src#*/}"
+        srcdir="$BASE/$repo${path:+/$path}"
+        if [[ -z "$src" || ! -f "$srcdir/plugin.json" ]]; then
+            warn "plugin $id: source manifest not found (${src:-?}${path:+ → $path}); skipped"
+            failed=$((failed + 1))
+            continue
+        fi
+        srcid="$(jq -r '.id // empty' "$srcdir/plugin.json" 2>/dev/null || true)"
+        if [[ -z "$srcid" ]]; then
+            warn "plugin $id: unreadable plugin.json; skipped"
+            failed=$((failed + 1))
+            continue
+        fi
+        if [[ "$srcid" != "$id" ]]; then
+            warn "plugin $id: source declares id '$srcid'; skipped"
+            failed=$((failed + 1))
+            continue
+        fi
+        comp="$(plugin_compat "$srcdir/plugin.json" || true)"
+        if [[ "$comp" == "incompat" && "$force" != true ]]; then
+            warn "plugin $id: incompatible with this host; skipped (use --force to install anyway)"
+            skipped=$((skipped + 1))
+            continue
+        fi
+
+        is_new=false
+        if [[ "$has_runtime" == false && "$has_ui" == false ]]; then is_new=true; fi
+        toggle="$(plugin_toggle_of "$srcdir/plugin.json" "$id")"
+
+        # Subshell: an unexpected die() only aborts this plugin. deploy_plugin
+        # returns non-zero on the first failed write, and the halves that did
+        # not exist before are rolled back so nothing half-installed remains.
+        if ! ( deploy_plugin "$id" "$srcdir" ); then
+            warn "plugin $id: deploy failed; skipped"
+            if [[ "$has_ui" == false && -d "$QS/ui/plugins/$id" ]]; then
+                rm -rf "$QS/ui/plugins/$id" || true
+            fi
+            if [[ "$has_runtime" == false && -d "$HYPR/plugins/$id" ]]; then
+                rm -rf "$HYPR/plugins/$id" || true
+            fi
+            failed=$((failed + 1))
+            continue
+        fi
+        # Brand-new installs always start disabled; a repair keeps the user's
+        # existing toggle. Write AFTER deploy so deploy_plugin can seed the
+        # plugin's defaults first (the toggle lands in the plugin settings).
+        if [[ "$is_new" == true ]] || ! plugin_toggle_exists "$HYPR/plugins/$id" "$toggle"; then
+            if ! plugin_write_toggle "$HYPR/plugins/$id" "$toggle" false; then
+                warn "plugin $id: could not write $toggle=false; skipped"
+                if [[ "$is_new" == true ]]; then
+                    rm -rf "$QS/ui/plugins/$id" "$HYPR/plugins/$id" 2>/dev/null || true
+                fi
+                failed=$((failed + 1))
+                continue
+            fi
+        fi
+        if [[ "$is_new" == true ]]; then
+            ok "plugin $id: installed (disabled)"
+            installed_count=$((installed_count + 1))
+        else
+            ok "plugin $id: repaired incomplete install"
+            repaired_count=$((repaired_count + 1))
+        fi
+    done
+
+    if command -v hyprctl >/dev/null 2>&1; then hyprctl reload >/dev/null 2>&1 || true; fi
+    if [[ "$failed" == "0" ]]; then
+        ok "plugins: $installed_count installed, $repaired_count repaired, $already_count already installed, $user_kept user-owned, $skipped incompatible, $failed failed"
+    else
+        warn "plugins: $installed_count installed, $repaired_count repaired, $already_count already installed, $user_kept user-owned, $skipped incompatible, $failed failed"
+        warn "plugins: re-run 'dots plugins add --all' to retry only the failed plugins"
+    fi
+    [[ "$failed" == "0" ]]
+}
+
+# ── plugins remove: drop the managed copies ─────────────────────────────────
+# The plugin's settings live inside its runtime folder and are removed with it;
+# a reinstall starts from the manifest defaults again. User plugins
+# (plugins-user/) are not managed by dots.
+plugins_remove() { # <id>
+    local id="$1"
+    [[ -n "$id" ]] || die "usage: dots plugins remove <id>"
+    local base_dir="$HYPR/plugins/$id" ui_dir="$QS/ui/plugins/$id"
+    local found=false entry source repo
+    if [[ -e "$base_dir" ]]; then rm -rf "$base_dir"; ok "removed $base_dir"; found=true; fi
+    if [[ -e "$ui_dir" ]]; then rm -rf "$ui_dir"; ok "removed $ui_dir"; found=true; fi
+    if [[ "$found" != true ]]; then
+        if [[ -e "$HYPR/plugins-user/$id" ]]; then
+            die "plugins: $id is a user plugin ($HYPR/plugins-user/$id); dots does not manage it"
+        fi
+        die "plugins: $id is not installed"
+    fi
+    ok "plugin $id: removed"
+    entry="$(registry_entry "$id" || true)"
+    if [[ -n "$entry" ]]; then
+        source="${entry%%$'\t'*}"
+        repo="${source#*/}"
+        if [[ -f "$BASE/$repo/plugin.json" ]]; then
+            warn "plugin $id: its source repo ships with the stack; 'dots install/update' will redeploy it"
+        fi
+    fi
+    if command -v hyprctl >/dev/null 2>&1; then hyprctl reload >/dev/null 2>&1 || true; fi
+}
+
+
+# ── scenes: list/download/delete interactive wallpapers ─────────────────────
+# Source is the `background` checkout (or DOTS_SCENES_SOURCE). Installation is
+# additive: an existing scene is never overwritten unless --force is explicit.
+# The destination comes from settings.json -> wallpaperDir.
+scenes_refresh_picker() {
+    # The picker scans this cache on open; rebuilding it here makes new/deleted
+    # scenes visible without restarting Quickshell or pressing SUPER+R.
+    if command -v davinci >/dev/null 2>&1; then
+        davinci thumbs >/dev/null 2>&1 || warn "scenes: could not refresh the picker cache"
+    fi
+}
+
+scenes_ensure_source() {
+    if [[ -f "$SCENES_SOURCE/scenes/index.json" ]]; then
+        return 0
+    fi
+    if [[ -n "${DOTS_SCENES_SOURCE:-}" ]]; then
+        die "scenes: source has no scenes/index.json: $SCENES_SOURCE"
+    fi
+    msg "scenes: fetching the background source"
+    fetch_repo background || die "scenes: could not fetch background"
+    SCENES_SOURCE="$BASE/background"
+    [[ -f "$SCENES_SOURCE/scenes/index.json" ]] \
+        || die "scenes: background checkout has no scenes/index.json"
+}
+
+scenes_index() { printf '%s/scenes/index.json\n' "$SCENES_SOURCE"; }
+
+scenes_dest() {
+    local dest
+    dest="$(jq -r '.wallpaperDir // empty' "$HYPR/settings.json" 2>/dev/null || true)"
+    [[ -n "$dest" ]] || dest="$HYPR/wallpapers"
+    if [[ "$dest" == "~/"* ]]; then dest="$HOME/${dest#\~/}"; fi
+    if [[ "$dest" == "~" ]]; then dest="$HOME"; fi
+    printf '%s\n' "$dest"
+}
+
+scenes_valid_slug() {
+    [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]]
+}
+
+scenes_source_rel() { # <slug>
+    jq -r --arg slug "$1" '.scenes[]? | select(.slug == $slug) | .path // empty' \
+        "$(scenes_index)" 2>/dev/null | head -n1
+}
+
+scenes_is_local() { # <dest> <slug>
+    [[ -f "$1/$2/scene.js" ]]
+}
+
+scenes_local_slugs() { # <dest>
+    local dest="$1"
+    find "$dest" -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null \
+        | while IFS= read -r -d '' d; do
+              [[ -f "$d/scene.js" ]] && basename "$d"
+          done | sort -u
+}
+
+scenes_print_row() { # <status> <slug> <name>
+    printf '  %-11s %-30s %s\n' "$1" "$2" "$3"
+}
+
+scenes_list() { # <mode: all|installed|available>
+    local mode="$1" dest slug rel name
+    scenes_ensure_source
+    dest="$(scenes_dest)"
+    local -A local_map=()
+    local -A index_name=()
+    while IFS=$'\t' read -r slug rel name; do
+        [[ -n "$slug" ]] || continue
+        index_name["$slug"]="$name"
+    done < <(jq -r '.scenes[]? | [.slug, (.path // ""), (.name // .slug)] | @tsv' "$(scenes_index)")
+    while IFS= read -r slug; do
+        [[ -n "$slug" ]] && local_map["$slug"]=1
+    done < <(scenes_local_slugs "$dest")
+
+    printf '\n  %-11s %-30s %s\n' "STATE" "SLUG" "NAME"
+    while IFS=$'\t' read -r slug rel name; do
+        [[ -n "$slug" ]] || continue
+        if [[ -n "${local_map[$slug]:-}" ]]; then
+            [[ "$mode" == "available" ]] && continue
+            scenes_print_row "installed" "$slug" "$name"
+        else
+            [[ "$mode" == "installed" ]] && continue
+            scenes_print_row "available" "$slug" "$name"
+        fi
+    done < <(jq -r '.scenes[]? | [.slug, (.path // ""), (.name // .slug)] | @tsv' "$(scenes_index)")
+    # User/third-party scenes in the wallpaper directory that are not in the catalog.
+    while IFS= read -r slug; do
+        [[ -n "$slug" && -z "${index_name[$slug]:-}" ]] || continue
+        [[ "$mode" == "available" ]] && continue
+        scenes_print_row "installed" "$slug" "local scene"
+    done < <(scenes_local_slugs "$dest")
+    printf '\n'
+}
+
+scenes_install_one() { # <slug> <force>
+    local slug="$1" force="${2:-false}" rel src dest tmp
+    scenes_ensure_source
+    scenes_valid_slug "$slug" || die "scenes: invalid scene name: $slug"
+    rel="$(scenes_source_rel "$slug")"
+    [[ -n "$rel" ]] || die "scenes: unknown scene: $slug (try: dots scenes list)"
+    src="$SCENES_SOURCE/$rel"
+    [[ "$src" == "$SCENES_SOURCE/scenes/"* ]]         || die "scenes: refusing scene path outside the catalog: $rel"
+    [[ -f "$src/scene.js" ]] || die "scenes: source scene has no scene.js: $src"
+    dest="$(scenes_dest)"
+    mkdir -p "$dest"
+
+    if [[ -e "$dest/$slug" ]]; then
+        if [[ ! -f "$dest/$slug/scene.js" ]]; then
+            warn "scenes: $dest/$slug exists but is not a scene; refusing to overwrite"
+            return 1
+        fi
+        if [[ "$force" != true ]]; then
+            warn "scenes: $slug is already installed; skipped"
+            return 0
+        fi
+        msg "scenes: replacing $slug"
+    fi
+
+    tmp="$dest/.scene-tmp.$$.$slug"
+    rm -rf -- "$tmp"
+    if ! cp -a "$src" "$tmp"; then
+        rm -rf -- "$tmp"
+        warn "scenes: failed to copy $slug"
+        return 1
+    fi
+    [[ -e "$dest/$slug" ]] && rm -rf -- "$dest/$slug"
+    if ! mv -- "$tmp" "$dest/$slug"; then
+        rm -rf -- "$tmp"
+        warn "scenes: failed to install $slug"
+        return 1
+    fi
+    ok "scene $slug installed"
+}
+
+scenes_download() { # <all> <force> [slug...]
+    local all="$1" force="$2"; shift 2
+    local slug dest rel name installed=0 skipped=0 failed=0
+    local -a want=("$@")
+    scenes_ensure_source
+    dest="$(scenes_dest)"
+
+    if [[ "$all" == true ]]; then
+        while IFS=$'\t' read -r slug rel name; do
+            [[ -n "$slug" ]] || continue
+            if scenes_is_local "$dest" "$slug" && [[ "$force" != true ]]; then
+                skipped=$((skipped + 1))
+                continue
+            fi
+            if scenes_install_one "$slug" "$force"; then
+                installed=$((installed + 1))
+            else
+                failed=$((failed + 1))
+            fi
+        done < <(jq -r '.scenes[]? | [.slug, (.path // ""), (.name // .slug)] | @tsv' "$(scenes_index)")
+        ok "scenes: $installed downloaded, $skipped already installed, $failed failed"
+        [[ "$failed" -eq 0 ]]
+        return
+    fi
+
+    (( ${#want[@]} > 0 )) || die "usage: dots scenes download <slug> | --all [--force]"
+    for slug in "${want[@]}"; do
+        if scenes_install_one "$slug" "$force"; then
+            installed=$((installed + 1))
+        else
+            failed=$((failed + 1))
+        fi
+    done
+    [[ "$failed" -eq 0 ]]
+}
+
+scenes_delete() { # <force> <all> [slug...]
+    local force="$1" all="$2"; shift 2
+    local dest state slug removed=0 failed=0
+    local -a want=("$@")
+    dest="$(scenes_dest)"
+    state="${XDG_STATE_HOME:-$HOME/.local/state}/quickshell/wallpaper_picker/current_scene"
+
+    if [[ "$all" == true ]]; then
+        while IFS= read -r slug; do [[ -n "$slug" ]] && want+=("$slug"); done \
+            < <(scenes_local_slugs "$dest")
+        [[ "$force" == true ]] || die "scenes delete --all requires --force"
+    fi
+    (( ${#want[@]} > 0 )) || die "usage: dots scenes delete <slug> [--force]"
+
+    for slug in "${want[@]}"; do
+        scenes_valid_slug "$slug" || { warn "scenes: invalid scene name: $slug"; failed=$((failed + 1)); continue; }
+        if ! scenes_is_local "$dest" "$slug"; then
+            warn "scenes: not installed: $slug"
+            failed=$((failed + 1))
+            continue
+        fi
+        if [[ "$force" != true && -f "$state" && "$(cat "$state" 2>/dev/null || true)" == "$dest/$slug" ]]; then
+            warn "scenes: $slug is the active scene; use --force to delete it"
+            failed=$((failed + 1))
+            continue
+        fi
+        if rm -rf -- "$dest/$slug"; then
+            ok "scene $slug deleted"
+            removed=$((removed + 1))
+        else
+            warn "scenes: failed to delete $slug"
+            failed=$((failed + 1))
+        fi
+    done
+    [[ "$failed" -eq 0 ]]
+}
+
+cmd_scenes() {
+    local action="list" mode="all" all=false force=false slug
+    local -a slugs=()
+    if [[ $# -gt 0 && "$1" != --* ]]; then
+        case "$1" in
+            list|ls)         action="list" ;;
+            download|dl)     action="download" ;;
+            delete|remove|rm) action="delete" ;;
+            -h|--help)       action="help" ;;
+            *)               die "scenes: unknown subcommand: $1 (list|download|delete)" ;;
+        esac
+        shift
+    fi
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --download|-d) action="download" ;;
+            --delete|--remove|--rm) action="delete" ;;
+            --list|-l) action="list" ;;
+            --all|-a) all=true ;;
+            --installed|-i) mode="installed" ;;
+            --available|-A) mode="available" ;;
+            --force|-f) force=true ;;
+            -h|--help) action="help" ;;
+            -*) die "scenes: unknown option: $1 (try: dots scenes --help)" ;;
+            *) slugs+=("$1") ;;
+        esac
+        shift
+    done
+    case "$action" in
+        list)
+            [[ ${#slugs[@]} -eq 0 ]] || die "scenes list does not take scene names"
+            scenes_list "$mode" ;;
+        download)
+            [[ "$all" == true || ${#slugs[@]} -gt 0 ]] || die "usage: dots scenes download <slug> | --all [--force]"
+            if scenes_download "$all" "$force" "${slugs[@]}"; then
+                scenes_refresh_picker
+            fi ;;
+        delete)
+            [[ "$all" == true || ${#slugs[@]} -gt 0 ]] || die "usage: dots scenes delete <slug> [--force]"
+            if scenes_delete "$force" "$all" "${slugs[@]}"; then
+                scenes_refresh_picker
+            fi ;;
+        help)
+            cat <<'EOF'
+Usage: dots scenes [list|download|delete] [options]
+
+  dots scenes list [--installed|--available]
+  dots scenes download <slug> [--force]
+  dots scenes download --all [--force]
+  dots scenes delete <slug> [--force]
+  dots scenes delete --all --force
+
+Downloads come from the background repository checkout. Existing scenes are
+never overwritten without --force; --all downloads only missing scenes.
+DOTS_SCENES_SOURCE=<path> selects another background checkout.
+EOF
+            ;;
+    esac
+}
+
+cmd_uninstall() {
+    msg "removing links and the updater timer; config files and clones are kept"
+    if [[ -x "$HYPR/scripts/dotfiles-update.sh" ]]; then
+        bash "$HYPR/scripts/dotfiles-update.sh" --uninstall-timer >/dev/null 2>&1 || true
+    else
+        systemctl --user disable --now dotfiles-update.timer >/dev/null 2>&1 || true
+        rm -f "$CFG/systemd/user/dotfiles-update.timer" "$CFG/systemd/user/dotfiles-update.service"
+        systemctl --user daemon-reload >/dev/null 2>&1 || true
+    fi
+    rm -f "$BIN/theme-sync" "$BIN/davinci" "$BIN/dots" "$BIN/xturing"
+    ok "done (repos remain in $BASE)"
+}
+
+case "${1:-help}" in
+    setup)     shift; cmd_setup "$@" ;;
+    install)   cmd_install ;;
+    update)    cmd_update ;;
+    reset)     shift; cmd_reset "$@" ;;
+    system)    shift; cmd_system "$@" ;;
+    doctor)    cmd_doctor ;;
+    list)      cmd_list ;;
+    plugins)   shift; cmd_plugins "$@" ;;
+    scenes)    shift; cmd_scenes "$@" ;;
+    scennes)   shift; cmd_scenes "$@" ;;
+    uninstall) cmd_uninstall ;;
+    *) usage ;;
+esac

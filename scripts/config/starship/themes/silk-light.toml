@@ -1,0 +1,242 @@
+add_newline = false
+
+format = """
+[](fg:#2a2a2a)\
+$username\
+$hostname\
+[](bg:#6E6582 fg:#2a2a2a)\
+$os\
+[](bg:#CF432E fg:#6E6582)\
+$time\
+$battery\
+[](fg:#CF432E bg:#329CA2)\
+$directory\
+[](fg:#329CA2 bg:#141414)\
+$nodejs\
+$rust\
+$golang\
+$php\
+$java\
+$julia\
+$ocaml\
+$zig\
+$lua\
+$python\
+$ruby\
+$dart\
+$c\
+[](fg:#141414 bg:#0b0b0b)\
+$git_branch\
+$git_status\
+$cmd_duration\
+$status\
+[](fg:#0b0b0b)\
+$line_break\
+$character"""
+
+[username]
+style_user = "fg:#CFAD25 bg:#2a2a2a"
+style_root = "fg:#CF432E bg:#2a2a2a"
+format = "[ $user ]($style)"
+show_always = true
+
+[hostname]
+style = "fg:#385156 bg:#2a2a2a"
+format = "[@$hostname ]($style)"
+ssh_only = false
+
+[directory]
+style = "fg:#0b0b0b bg:#329CA2"
+format = "[ $path ]($style)"
+truncation_length = 2
+truncation_symbol = "…/"
+
+[directory.substitutions]
+"Documents" = "󰈙 "
+"Downloads" = " "
+"Music" = " "
+"Pictures" = " "
+"Videos" = " "
+
+[os]
+disabled = false
+style = "bg:#6E6582 fg:#0b0b0b"
+
+[os.symbols]
+AIX = "  "
+ALTLinux = "  "
+AOSC = "  "
+AlmaLinux = "  "
+Alpaquita = "  "
+Alpine = "  "
+Amazon = "  "
+Android = "  "
+Arch = " 󰣇 "
+Artix = " 󰣇 "
+Bluefin = "  "
+CachyOS = "  "
+CentOS = "  "
+Debian = " 󰣚 "
+DragonFly = "  "
+Elementary = "  "
+Emscripten = "  "
+EndeavourOS = "  "
+Fedora = " 󰣛 "
+FreeBSD = "  "
+Garuda = "  "
+Gentoo = " 󰣨 "
+HardenedBSD = " 󰞌 "
+Illumos = "  "
+InstantOS = "  "
+Ios = " 󰀷 "
+Kali = "  "
+Linux = " 󰌽 "
+Mabox = "  "
+Macos = " 󰀵 "
+Manjaro = "  "
+Mariner = "  "
+MidnightBSD = "  "
+Mint = " 󰣭 "
+NetBSD = "  "
+NixOS = "  "
+Nobara = "  "
+OpenBSD = "  "
+OpenCloudOS = "  "
+OracleLinux = " 󰺡 "
+PikaOS = "  "
+Pop = "  "
+Raspbian = " 󰐿 "
+RedHatEnterprise = " 󱄛 "
+Redhat = " 󱄛 "
+Redox = " 󰀘 "
+RockyLinux = "  "
+SUSE = "  "
+Solus = "  "
+Ubuntu = " 󰕈 "
+Ultramarine = "  "
+Unknown = "  "
+Uos = "  "
+Void = "  "
+Windows = " 󰍲 "
+Zorin = "  "
+openEuler = "  "
+openSUSE = "  "
+
+
+[git_branch]
+symbol = ""
+style = "bg:#0b0b0b"
+format = "[[ $symbol $branch ](fg:#385156 bg:#0b0b0b)]($style)"
+
+[git_status]
+style = "bg:#0b0b0b"
+format = "[[($all_status$ahead_behind )](fg:#385156 bg:#0b0b0b)]($style)"
+
+[git_metrics]
+disabled = true
+
+[nodejs]
+symbol = ""
+style = "bg:#141414"
+format = "[[ $symbol ($version) ](fg:#329CA2 bg:#141414)]($style)"
+
+[rust]
+symbol = ""
+style = "bg:#141414"
+format = "[[ $symbol ($version) ](fg:#329CA2 bg:#141414)]($style)"
+
+[golang]
+symbol = ""
+style = "bg:#141414"
+format = "[[ $symbol ($version) ](fg:#329CA2 bg:#141414)]($style)"
+
+[php]
+symbol = ""
+style = "bg:#141414"
+format = "[[ $symbol ($version) ](fg:#329CA2 bg:#141414)]($style)"
+
+[java]
+symbol = ""
+style = "bg:#141414"
+format = "[[ $symbol ($version) ](fg:#329CA2 bg:#141414)]($style)"
+
+[julia]
+symbol = ""
+style = "bg:#141414"
+format = "[[ $symbol ($version) ](fg:#329CA2 bg:#141414)]($style)"
+
+[ocaml]
+symbol = ""
+style = "bg:#141414"
+format = "[[ $symbol ($version) ](fg:#329CA2 bg:#141414)]($style)"
+
+[zig]
+symbol = ""
+style = "bg:#141414"
+format = "[[ $symbol ($version) ](fg:#329CA2 bg:#141414)]($style)"
+
+[lua]
+symbol = ""
+style = "bg:#141414"
+format = "[[ $symbol ($version) ](fg:#329CA2 bg:#141414)]($style)"
+
+[python]
+symbol = ""
+style = "bg:#141414"
+format = "[[ $symbol ($version) ](fg:#329CA2 bg:#141414)]($style)"
+
+[ruby]
+symbol = ""
+style = "bg:#141414"
+format = "[[ $symbol ($version) ](fg:#329CA2 bg:#141414)]($style)"
+
+[dart]
+symbol = ""
+style = "bg:#141414"
+format = "[[ $symbol ($version) ](fg:#329CA2 bg:#141414)]($style)"
+
+[c]
+symbol = "󰬊"
+style = "bg:#141414"
+format = "[[ $symbol ($version) ](fg:#329CA2 bg:#141414)]($style)"
+
+[time]
+disabled = false
+time_format = "%R"
+style = "bg:#CF432E"
+format = "[[  $time ](fg:#0b0b0b bg:#CF432E)]($style)"
+
+[cmd_duration]
+min_time = 800
+style = "bg:#0b0b0b"
+format = "[[  $duration ](fg:#329CA2 bg:#0b0b0b)]($style)"
+
+[status]
+disabled = false
+style = "bg:#0b0b0b"
+format = "[[ $status ](fg:#CF432E bg:#0b0b0b)]($style)"
+
+[memory_usage]
+disabled = true
+
+[battery]
+disabled = false
+full_symbol = ""
+charging_symbol = ""
+discharging_symbol = ""
+format = "[ $symbol $percentage ]($style)"
+
+[line_break]
+disabled = false
+
+[[battery.display]]
+threshold = 20
+style = "bold fg:#0b0b0b bg:#CF432E"
+
+[[battery.display]]
+threshold = 100
+style = "fg:#CFAD25 bg:#CF432E"
+
+[character]
+success_symbol = "[❯](bold #6CA38C)"
+error_symbol = "[❯](bold #CF432E)"

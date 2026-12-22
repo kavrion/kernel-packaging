@@ -73,3 +73,23 @@ run_as_user() {
         "$@"
     fi
 }
+
+# Translate a console keymap name to an XKB layout/variant pair.
+# Sets KAVRION_XKB_LAYOUT and KAVRION_XKB_VARIANT in the caller.
+kavrion_xkb_for_keymap() {
+    local keymap="${1:-us}"
+    local layout variant=""
+    case "$keymap" in
+        uk) layout="gb" ;;
+        br-abnt2) layout="br"; variant="abnt2" ;;
+        *) layout="${keymap//-/_}" ;;
+    esac
+    case "$layout" in
+        ""|*[!a-zA-Z0-9_]*) layout="us" ;;
+    esac
+    # Consumed by the caller (user-seed.sh).
+    # shellcheck disable=SC2034
+    KAVRION_XKB_LAYOUT="$layout"
+    # shellcheck disable=SC2034
+    KAVRION_XKB_VARIANT="$variant"
+}

@@ -1,8 +1,9 @@
 # Maintainer: Kavrion - X - Xscriptor <x@xscriptor.com>
 # kavrion-kernel: Kavrion kernel package. It provides `linux` to satisfy
 # Arch package dependencies, but it does not install any Linux kernel, Linux
-# modules or mkinitcpio/depmod layout. KBI and generations are managed by the
-# Kavrion `x` tooling, not by Arch kernel hooks.
+# modules or mkinitcpio/depmod/UKI layout. The Kavrion Boot Image (KBI, PE with
+# a .kavrion initrd section; ADR-0026) and boot entries are managed by the
+# Kavrion `x kernel` tooling, not by Arch kernel hooks.
 
 pkgname=kavrion-kernel
 pkgver=0.1.0
@@ -98,7 +99,7 @@ package() {
   install -d "$dest"
   install -Dm644 "$srcdir/kernel.efi" "$dest/kernel.efi"
   install -Dm644 "$srcdir/initramfs.cpio" "$dest/initramfs.cpio"
-  install -Dm644 "$srcdir/kavrion-kernel-sync" \
+  install -Dm755 "$srcdir/kavrion-kernel-sync" \
     "$pkgdir/usr/lib/kavrion/kernel/kavrion-kernel-sync"
 
   printf '%s\n' "kavrion-kernel" > "$dest/pkgbase"

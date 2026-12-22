@@ -1,8 +1,8 @@
 [Unit]
 Description=Kavrion unattended installer
-After=network-online.target
-Wants=network-online.target
-ConditionKernelCommandLine=kavrion.auto=1 xauto=1
+# Triggering conditions: either kavrion.auto=1 or xauto=1 enables the unit.
+ConditionKernelCommandLine=|kavrion.auto=1
+ConditionKernelCommandLine=|xauto=1
 
 [Service]
 Type=oneshot
