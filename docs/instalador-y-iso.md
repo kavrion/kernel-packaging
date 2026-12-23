@@ -1,15 +1,15 @@
 # Instalador, scripts y medio live
 
 > **Actualización 2026-12-22 (live Kavrion real):** la ISO final vigente es
-> `out/kavrion-live-final31/kavrion-2026.12.20-x86_64.iso` (873.875.456 bytes,
+> `out/kavrion-live-final57/kavrion-2026.12.20-x86_64.iso` (870.481.920 bytes,
 > SHA-256
-> `7129e16a0f50289fda91493f78b4eb6b5cf2033581aa6d5d6def20df2165e86e`,
+> `b45af54df3224c6f91a8db6efaa905f4fb70f16352c02eb149217815c4d06c94`,
 > `SOURCE_DATE_EPOCH=1797724800`), con segundo build reproducible en
-> `out/kavrion-live-final32/` (mismo SHA-256). El live arranca el KBI/initramfs
+> `out/kavrion-live-final58/` (mismo SHA-256). El live arranca el KBI/initramfs
 > live de Kavrion (ISO9660 + SquashFS + loop + overlay, systemd-boot UEFI), sin
 > kernel Arch ni `quiet`, y está validado en libvirt `--phase all` (`live`,
-> `auto` core con `X_AUR_TOOLS=0` e `installed`) en 8 min 52 s; la
-> autoinstalación core bajó a ~8,5 min (~24 min antes) con la extracción regular
+> `auto` core con `X_AUR_TOOLS=0` e `installed`) en 13 min 53 s; la
+> autoinstalación core bajó a ~12 min 50 s (~24 min antes) con la extracción regular
 > `BufWriter` de 1 MiB en `xpm` y `parallel_downloads = 32` en el instalador.
 >
 > **Modo online del ISO (Kavrion kernel):** el medio live de producción no
@@ -47,11 +47,11 @@
 
 ## Estado vigente (2026-12-22)
 
-- **ISO online final:** `out/kavrion-live-final31/kavrion-2026.12.20-x86_64.iso`
-  (873.875.456 bytes, SHA-256
-  `7129e16a0f50289fda91493f78b4eb6b5cf2033581aa6d5d6def20df2165e86e`),
+- **ISO online final:** `out/kavrion-live-final57/kavrion-2026.12.20-x86_64.iso`
+  (870.481.920 bytes, SHA-256
+  `b45af54df3224c6f91a8db6efaa905f4fb70f16352c02eb149217815c4d06c94`),
   reproducible bit a bit en dos builds con workdirs limpios
-  (`out/kavrion-live-final32/`) y `SOURCE_DATE_EPOCH=1797724800`; generador
+  (`out/kavrion-live-final58/`) y `SOURCE_DATE_EPOCH=1797724800`; generador
   `mkxiso` con perfiles `profile` (online) y `profile-full` (Hyprland); `iso/`
   queda legado. El live arranca con KBI/initramfs live de Kavrion (ISO9660 +
   SquashFS + loop + overlay, systemd-boot UEFI), sin kernel Arch ni `quiet`,
@@ -90,7 +90,7 @@
   checks `ok -`, shellcheck y guards), `mkxiso/tests/test.sh` 786/786,
   `xpm` 564, `xpkg` 335, `xpm-aur` 83; libvirt real
   `libvirt-live-smoke.py --phase all` (`live`, `auto` core con
-  `X_AUR_TOOLS=0`, `installed`) verde en 8 min 52 s, con
+  `X_AUR_TOOLS=0`, `installed`) verde en 13 min 53 s, con
   `KAVRION_INSTALL_DONE`, `post-install validation passed`, sin `target is
   busy` ni `warning: target filesystems busy`; el arranque instalado muestra
   `kavrion-init: root mounted /dev/vda2 init=/usr/lib/systemd/systemd`,
@@ -663,10 +663,10 @@ KAVRION_ISO_PROFILE=mkxiso/profile-full bash scripts/build-iso-online.sh
 El script compila `xpm`, `xpkg`, `xpm-aur` y el kernel UEFI, genera el
 initramfs oficial, normaliza el timestamp PE y llama a `mkxiso`; el ISO no
 lleva `.xp` ni repo Kavrion local. ISO online final (2026-12-22):
-`out/kavrion-live-final31/kavrion-2026.12.20-x86_64.iso`, SHA-256
-`7129e16a0f50289fda91493f78b4eb6b5cf2033581aa6d5d6def20df2165e86e`,
+`out/kavrion-live-final57/kavrion-2026.12.20-x86_64.iso`, SHA-256
+`b45af54df3224c6f91a8db6efaa905f4fb70f16352c02eb149217815c4d06c94`,
 reproducible bit a bit con `SOURCE_DATE_EPOCH=1797724800` (dos workdirs limpios:
-`out/kavrion-live-final31/` y `out/kavrion-live-final32/`;
+`out/kavrion-live-final57/` y `out/kavrion-live-final58/`;
 `KAVRION_ALA_DATE=YYYY/MM/DD` congela paquetes online si se necesita). El live
 arranca el KBI/initramfs live de Kavrion (ISO9660 + SquashFS + loop + overlay,
 systemd-boot UEFI), sin kernel Arch ni `quiet`, con trazas `X (Kavrion): ...`;
@@ -679,7 +679,7 @@ con `kavrion.no_tui=1` queda shell con `xpm`/`xpm-aur` y `/etc/xpm.conf`
 online. El sistema instalado arranca con Kavrion y su initramfs. El instalador
 fija `parallel_downloads = 32` y `xpm` amortigua la extracción regular con
 `BufWriter` de 1 MiB (`XPM_EXTRACT_WORKERS=1`), reduciendo la autoinstalación
-core de ~24 min a ~8,5 min.
+core de ~24 min a ~12 min 50 s.
 
 El perfil `iso/` de este repo basado en `mkarchiso` queda **marcado como
 legado** (encabezados de `build-iso.sh`/`profiledef.sh` y aviso al ejecutarse);
@@ -744,11 +744,11 @@ Validación local realizada en libvirt real (2026-12-22):
 
 - `kernel-packaging/tests/run.sh` OK (252 checks `ok -`, shellcheck y guards),
   `mkxiso/tests/test.sh` 786/786, `xpm` 564, `xpkg` 335 y `xpm-aur` 83.
-- ISO online final `out/kavrion-live-final31/kavrion-2026.12.20-x86_64.iso`
-  (873.875.456 bytes, SHA-256
-  `7129e16a0f50289fda91493f78b4eb6b5cf2033581aa6d5d6def20df2165e86e`),
+- ISO online final `out/kavrion-live-final57/kavrion-2026.12.20-x86_64.iso`
+  (870.481.920 bytes, SHA-256
+  `b45af54df3224c6f91a8db6efaa905f4fb70f16352c02eb149217815c4d06c94`),
   reproducible bit a bit con `SOURCE_DATE_EPOCH=1797724800` en dos builds con
-  workdirs limpios (`out/kavrion-live-final32/`).
+  workdirs limpios (`out/kavrion-live-final58/`).
 - **Live Kavrion real:** `libvirt-live-smoke.py --phase live` OK (dentro de
   `--phase all`): ISO9660 + SquashFS + loop + overlay, `X (Kavrion): ...`,
   `Startup finished in 3.628s`, `/proc/version` Kavrion, `uname -s=Linux` por
@@ -760,7 +760,7 @@ Validación local realizada en libvirt real (2026-12-22):
   arranca solo por `systemd-boot` -> KBI -> Kavrion (`kavrion-init: root
   mounted /dev/vda2 init=/usr/lib/systemd/systemd`), login `x`/`kavrion`,
   `/proc/version` Kavrion y `os-release` X. Ciclo `--phase all` completo:
-  8 min 52 s (autoinstalación core ~8,5 min frente a ~24 min antes).
+  13 min 53 s (autoinstalación core ~12 min 50 s frente a ~24 min antes).
 - **E2E interactivo `full`/Hyprland:** el ciclo anterior con live de
   compatibilidad Arch (1257 s, AUR vía `xpm-aur`, SDDM/login `x`) queda como
   referencia histórica; repetirlo con el nuevo live Kavrion está pendiente.
@@ -805,7 +805,7 @@ Cerrados el 2026-12-22:
 1. Live Kavrion real (ISO9660/SquashFS/loop/overlay, initramfs live, KBI UEFI)
    con ISO online reproducible bit a bit y validada en libvirt (`live`, `auto`
    core con `X_AUR_TOOLS=0` e `installed`).
-2. Autoinstalación core reducida de ~24 min a ~8,5 min con `BufWriter` de 1 MiB y bins por tamaño en el heap del kernel (`free-list-alloc`)
+2. Autoinstalación core reducida de ~24 min a ~12 min 50 s con `BufWriter` de 1 MiB y bins por tamaño en el heap del kernel (`free-list-alloc`)
    en la extracción regular de `xpm` y `parallel_downloads = 32`.
 3. Desmontaje limpio sin fallback perezoso y marca X + Kavrion en live e
    instalado.
