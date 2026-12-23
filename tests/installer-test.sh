@@ -238,6 +238,7 @@ assert offline["repo"][1]["name"] == "arch"
 assert offline["repo"][1]["server"] == ["file:///srv/offline-arch"]
 assert offline["repo"][1]["sig_level"] == "required"
 assert offline["repo"][1]["database_sig_level"] == "optional"
+assert install["options"]["parallel_downloads"] == 32
 assert install["options"]["root_dir"] == "/mnt"
 assert target["options"]["root_dir"] == "/"
 assert target["options"]["db_path"] == "/var/lib/xpm"

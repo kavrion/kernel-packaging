@@ -82,7 +82,7 @@ kavrion_write_xpm_conf() {
         printf 'architecture = "x86_64"\n'
         printf 'color = false\n'
         printf 'check_space = true\n'
-        printf 'parallel_downloads = 10\n'
+        printf 'parallel_downloads = 32\n'
 
         if [[ -n "$repo_url" ]]; then
             printf '\n[[repo]]\n'

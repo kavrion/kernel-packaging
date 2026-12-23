@@ -41,6 +41,7 @@ MNT=/mnt
 LOG="${X_INSTALL_LOG:-/tmp/kavrion-install.log}"
 PSEUDO_MOUNTED=0
 AUR_SUDOERS_DROPIN=""
+AUR_RESOLV_CREATED=0
 declare -a AUR_PACKAGES=()
 
 log() { printf '\033[1;34m::\033[0m %s\n' "$*" >&2; }
@@ -327,6 +328,7 @@ cleanup() {
         rm -f "$AUR_SUDOERS_DROPIN" 2>/dev/null || true
         AUR_SUDOERS_DROPIN=""
     fi
+    cleanup_aur_resolv_conf || true
     unbind_pseudo || true
     if mountpoint -q "$MNT"; then
         sync
@@ -1373,6 +1375,29 @@ aur_local_prebuilt_available() {
     compgen -G "$repo/$pkg-*.xp" >/dev/null 2>&1
 }
 
+# AUR stages run inside arch-chroot, which only bind-mounts the live
+# resolv.conf when the target already has the file. NetworkManager-enabled
+# installs remove the copied resolv.conf in configure_system(), so restore a
+# temporary copy for the online AUR probes/installs and remove it afterwards.
+prepare_aur_resolv_conf() {
+    if [[ "$ENABLE_NM" == "1" && ! -e "$MNT/etc/resolv.conf" && ! -L "$MNT/etc/resolv.conf" && -r /etc/resolv.conf ]]; then
+        mkdir -p "$MNT/etc"
+        if cp -L /etc/resolv.conf "$MNT/etc/resolv.conf"; then
+            AUR_RESOLV_CREATED=1
+        else
+            return 1
+        fi
+    fi
+    return 0
+}
+
+cleanup_aur_resolv_conf() {
+    if [[ "${AUR_RESOLV_CREATED:-0}" == "1" ]]; then
+        rm -f "$MNT/etc/resolv.conf" 2>/dev/null || true
+        AUR_RESOLV_CREATED=0
+    fi
+}
+
 install_desktop_aur_packages() {
     local -a aur_pkgs=("${AUR_PACKAGES[@]}")
     (( ${#aur_pkgs[@]} > 0 )) || { log "no AUR desktop packages requested"; return 0; }
@@ -1671,10 +1696,12 @@ install_packages
 log "== configuring the system"
 configure_system
 log "== desktop AUR packages via xpm-aur"
+prepare_aur_resolv_conf || die "could not prepare target resolv.conf for AUR stages"
 install_desktop_aur_packages
 log "== AUR tools via xpm-aur"
 install_aur_tools
 cleanup_aur_caches
+cleanup_aur_resolv_conf
 log "== provisioning X scripts"
 provision_system
 log "== installing systemd-boot and Kavrion Boot Image"
