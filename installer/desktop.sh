@@ -92,7 +92,7 @@ kavrion_write_sddm_wayland() {
 # Written by the Kavrion installer: Wayland greeter/session configuration.
 [General]
 DisplayServer=wayland
-GreeterEnvironment=QT_WAYLAND_SHELL_INTEGRATION=layer-shell,XKB_DEFAULT_LAYOUT=$KAVRION_XKB_LAYOUT,XKB_DEFAULT_VARIANT=$KAVRION_XKB_VARIANT
+GreeterEnvironment=XKB_DEFAULT_LAYOUT=$KAVRION_XKB_LAYOUT,XKB_DEFAULT_VARIANT=$KAVRION_XKB_VARIANT
 InputMethod=
 
 [Wayland]

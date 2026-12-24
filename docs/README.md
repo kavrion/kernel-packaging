@@ -1,14 +1,14 @@
 # kernel-packaging — documentación
 
 > **Actualización 2026-12-22:** el live Kavrion real está cerrado y validado:
-> la ISO final es `out/kavrion-live-final57/kavrion-2026.12.20-x86_64.iso`
-> (870.481.920 bytes, SHA-256
-> `b45af54df3224c6f91a8db6efaa905f4fb70f16352c02eb149217815c4d06c94`,
+> la ISO final es `out/kavrion-live-final65/kavrion-2026.12.20-x86_64.iso`
+> (870.498.304 bytes, SHA-256
+> `616997ff3358909a37fbee90251b6f1ecc8ce667f5e96a9510e171d2924cb665`,
 > `SOURCE_DATE_EPOCH=1797724800`), reproducible bit a bit en
-> `out/kavrion-live-final58/`, con KBI/initramfs live Kavrion (ISO9660 +
+> `out/kavrion-live-final66/`, con KBI/initramfs live Kavrion (ISO9660 +
 > SquashFS + loop + overlay, systemd-boot UEFI), sin kernel Arch ni `quiet`.
 > Validación libvirt `--phase all` (`live`, `auto` core con `X_AUR_TOOLS=0` e
-> `installed`) verde en 13 min 53 s (autoinstalación core ~12 min 50 s frente a
+> `installed`) verde en 13 min 25 s (autoinstalación core ~12 min 20 s frente a
 > ~24 min). La extracción regular de `xpm` usa `BufWriter` de 1 MiB y el
 > instalador fija `parallel_downloads = 32` con `XPM_EXTRACT_WORKERS=1`.
 >
@@ -116,10 +116,10 @@ no se compila con `cargo` y no contiene código de kernel.
   `mkxiso` con `mkxiso/profile` (online) y `mkxiso/profile-full` (Hyprland);
   `scripts/build-iso-online.sh` construye el ISO online sin `.xp` ni repo
   local, con kernel, scripts y herramientas directos. ISO online final
-  (2026-12-22): `out/kavrion-live-final57/kavrion-2026.12.20-x86_64.iso`, SHA-256
-  `b45af54df3224c6f91a8db6efaa905f4fb70f16352c02eb149217815c4d06c94`,
+  (2026-12-22): `out/kavrion-live-final65/kavrion-2026.12.20-x86_64.iso`, SHA-256
+  `616997ff3358909a37fbee90251b6f1ecc8ce667f5e96a9510e171d2924cb665`,
   reproducible bit a bit con `SOURCE_DATE_EPOCH=1797724800` en
-  `out/kavrion-live-final58/`. El live arranca con KBI/initramfs live de Kavrion
+  `out/kavrion-live-final66/`. El live arranca con KBI/initramfs live de Kavrion
   (ISO9660 + SquashFS + loop + overlay, systemd-boot UEFI), sin kernel Arch ni
   `quiet`.
 - [`../tests/run.sh`](../tests/run.sh) valida sintaxis (incluidos `scripts/`,
@@ -138,20 +138,21 @@ no se compila con `cargo` y no contiene código de kernel.
 - Validación local (2026-12-23): `tests/run.sh` OK (252 checks `ok -`,
   shellcheck y guards), `mkxiso/tests/test.sh` 786/786, `xpm` 564, `xpkg` 335 y
   `xpm-aur` 83. Libvirt real con `libvirt-live-smoke.py --phase all`: `live`,
-  `auto` core (`X_AUR_TOOLS=0`) e `installed` en 13 min 53 s (autoinstalación
-  core ~12 min 50 s), `KAVRION_INSTALL_DONE`, `post-install validation passed`, sin
+  `auto` core (`X_AUR_TOOLS=0`) e `installed` en 13 min 25 s (autoinstalación
+  core ~12 min 20 s), `KAVRION_INSTALL_DONE`, `post-install validation passed`, sin
   `target is busy` ni `warning: target filesystems busy`; login `x`/`kavrion`,
   `/proc/version` Kavrion, `/etc/issue` `X (Kavrion)`, `os-release` X y
   `kavrion-init: root mounted /dev/vda2 init=/usr/lib/systemd/systemd`.
   `Startup finished` del live quedó en ~2,3-3,6 s. Histórico 2026-12-20: el ciclo
   previo con kernel Arch de compatibilidad y el E2E interactivo full/Hyprland
-  antiguo quedaron superados. El E2E interactivo full/Hyprland con `final57`
+  antiguo quedaron superados. El E2E interactivo full/Hyprland con `final65`
   instaló 623 paquetes oficiales, 6 bases AUR y `xfetch`/`xtop`; el wrapper de
   3 h agotó el tiempo en el último paso de `x setup --user`, se completó la
-  finalización manual y el disco arranca con SDDM activo, pero el login gráfico
-  Hyprland queda pendiente por el fallo del bus de usuario `dbus-broker`
-  (`launcher_add_listener ... Invalid argument`). Quedan pendientes ese bus de
-  usuario, el release firmado y el hardware físico.
+  finalización manual y el disco instalado arranca con SDDM activo. El login
+  gráfico Hyprland vía SDDM funciona con contraseña y con autologin (Hyprland
+  0.57.2 + Quickshell), tras corregir el bus de usuario `dbus-broker` y retirar
+  `QT_WAYLAND_SHELL_INTEGRATION=layer-shell` de la configuración del greeter.
+  Quedan pendientes el release firmado y el hardware físico.
 - [`../kernel.preset`](../kernel.preset) y [`../uki.conf`](../uki.conf) quedan
   marcados como LEGADO/NO SOPORTADO (mkinitcpio/UKI); el flujo actual es
   `x kernel sync` (KBI).
@@ -236,7 +237,7 @@ no se compila con `cargo` y no contiene código de kernel.
 | Construir ISO | `instalador-y-iso.md` §7 | `scripts/build-iso-online.sh` + `mkxiso` (oficial, perfiles `profile`/`profile-full`); `iso/build-iso.sh` legado | ISO online 2026.12.20 con live Kavrion real, reproducible bit a bit y validada en libvirt (`live`, `auto` core, `installed`); `mkarchiso` legado |
 | Publicar en `[x]` | `tecnica.md` §6 | — | No implementado; pendiente SBOM y publicación firmada |
 | Validar el empaquetado | `tecnica.md` §9 | `tests/run.sh` | `bash tests/run.sh` (252 checks `ok -`, shellcheck y guards) |
-| Probar la instalación completa | `tecnica.md` §9.1 | paquetes, libvirt | Validada desde el ISO online con live Kavrion (`live`, `auto` core e `installed`); pendiente E2E interactivo full/Hyprland con el nuevo live |
+| Probar la instalación completa | `tecnica.md` §9.1 | paquetes, libvirt | Validada desde el ISO online con live Kavrion (`live`, `auto` core e `installed`); E2E interactivo full/Hyprland y login gráfico SDDM validados |
 
 ## Comprobaciones rápidas
 
@@ -269,8 +270,8 @@ Cerrados el 2026-12-17:
 Cerrados el 2026-12-22:
 
 1. ISO online reproducible con `mkxiso` y live Kavrion real
-   (`out/kavrion-live-final57/kavrion-2026.12.20-x86_64.iso`, SHA-256
-   `b45af54df3224c6f91a8db6efaa905f4fb70f16352c02eb149217815c4d06c94`,
+   (`out/kavrion-live-final65/kavrion-2026.12.20-x86_64.iso`, SHA-256
+   `616997ff3358909a37fbee90251b6f1ecc8ce667f5e96a9510e171d2924cb665`,
    `SOURCE_DATE_EPOCH=1797724800`).
 2. Flujo online por defecto en `xinstall`: xpm solo contra repos oficiales
    Arch y activos Kavrion copiados directamente; modo offline con repo local
