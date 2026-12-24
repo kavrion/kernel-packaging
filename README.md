@@ -20,7 +20,7 @@ manual; wipe o dualboot con hueco libre validado y `BOOTX64.EFI` preservado) y
 arranque `systemd-boot` + KBI (UEFI only). El instalador usa
 `parallel_downloads = 32` en `xpm` y la extracción regular de `xpm` amortigua
 con `BufWriter` de 1 MiB y bins por tamaño en el heap del kernel (`free-list-alloc`) (`XPM_EXTRACT_WORKERS=1`), lo que redujo la
-autoinstalación `core` de ~24 min a ~12 min 50 s en la VM de 14 GiB/4 vCPU.
+autoinstalación `core` de ~24 min a ~12 min 20 s en la VM de 14 GiB/4 vCPU.
 
 Marca visible X + Kavrion: `NAME="X"`, `PRETTY_NAME="X"`, `ID=x` e
 `ID_LIKE=arch` en `/etc/os-release` y `/usr/lib/os-release`; `/etc/issue`
@@ -65,16 +65,16 @@ staging offline y `x kernel rollback`; `x update` comprueba ESP/stage antes de
 actualizar paquetes. El generador oficial de ISO es **`mkxiso`** con los
 perfiles `mkxiso/profile` (online) y `mkxiso/profile-full` (Hyprland); el
 perfil `iso/` basado en `mkarchiso` queda marcado como legado. El ISO online
-final es `out/kavrion-live-final57/kavrion-2026.12.20-x86_64.iso` (870.481.920
+final es `out/kavrion-live-final65/kavrion-2026.12.20-x86_64.iso` (870.498.304
 bytes, SHA-256
-`b45af54df3224c6f91a8db6efaa905f4fb70f16352c02eb149217815c4d06c94`,
+`616997ff3358909a37fbee90251b6f1ecc8ce667f5e96a9510e171d2924cb665`,
 reproducible bit a bit con `SOURCE_DATE_EPOCH=1797724800`; segundo build en
-`out/kavrion-live-final58/`). El live arranca con KBI/initramfs live de Kavrion
+`out/kavrion-live-final66/`). El live arranca con KBI/initramfs live de Kavrion
 (ISO9660 + SquashFS + loop + overlay, systemd-boot UEFI), sin kernel Arch ni
 `quiet`. Validación 2026-12-22: `tests/run.sh` OK (252 checks `ok -`,
 shellcheck y guards), `mkxiso` 786/786, `xpm` 564, libvirt `--phase all`
-(`live`, `auto` core con `X_AUR_TOOLS=0` e `installed`) verde en 13 min 53 s
-(autoinstalación core ~12 min 50 s), `KAVRION_INSTALL_DONE`, `post-install
+(`live`, `auto` core con `X_AUR_TOOLS=0` e `installed`) verde en 13 min 25 s
+(autoinstalación core ~12 min 20 s), `KAVRION_INSTALL_DONE`, `post-install
 validation passed`, login `x`/`kavrion`, `/proc/version` Kavrion y
 `os-release` X. Quedan pendientes el E2E interactivo full/Hyprland con este
 live, el release firmado y el hardware físico UEFI/Secure Boot/TPM.

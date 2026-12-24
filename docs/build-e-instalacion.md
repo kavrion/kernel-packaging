@@ -1,14 +1,14 @@
 # Build e instalación
 
 > **Actualización 2026-12-22:** la ISO final
-> `out/kavrion-live-final57/kavrion-2026.12.20-x86_64.iso` (870.481.920 bytes,
+> `out/kavrion-live-final65/kavrion-2026.12.20-x86_64.iso` (870.498.304 bytes,
 > SHA-256
-> `b45af54df3224c6f91a8db6efaa905f4fb70f16352c02eb149217815c4d06c94`,
+> `616997ff3358909a37fbee90251b6f1ecc8ce667f5e96a9510e171d2924cb665`,
 > `SOURCE_DATE_EPOCH=1797724800`) arranca con KBI/initramfs live Kavrion
 > (ISO9660 + SquashFS + loop + overlay, systemd-boot UEFI), sin kernel Arch ni
-> `quiet`, es reproducible bit a bit en `out/kavrion-live-final58/` y está
+> `quiet`, es reproducible bit a bit en `out/kavrion-live-final66/` y está
 > validada en libvirt `--phase all` (`live`, `auto` core con `X_AUR_TOOLS=0` e
-> `installed`) en 13 min 53 s; la autoinstalación core bajó a ~12 min 50 s (~24 min
+> `installed`) en 13 min 25 s; la autoinstalación core bajó a ~12 min 20 s (~24 min
 > antes) con extracción regular `BufWriter` de 1 MiB en `xpm` y
 > `parallel_downloads = 32`.
 
@@ -72,16 +72,16 @@ disponible.
 Validación local de referencia (2026-12-22): `bash tests/run.sh` OK (252
 comprobaciones `ok -`, shellcheck y guards), `mkxiso/tests/test.sh` 786/786,
 `xpm` 564, `xpkg` 335 y `xpm-aur` 83. ISO online final
-`out/kavrion-live-final57/kavrion-2026.12.20-x86_64.iso` (870.481.920 bytes,
+`out/kavrion-live-final65/kavrion-2026.12.20-x86_64.iso` (870.498.304 bytes,
 SHA-256
-`b45af54df3224c6f91a8db6efaa905f4fb70f16352c02eb149217815c4d06c94`,
+`616997ff3358909a37fbee90251b6f1ecc8ce667f5e96a9510e171d2924cb665`,
 reproducible bit a bit con `SOURCE_DATE_EPOCH=1797724800` en
-`out/kavrion-live-final58/`). Libvirt real `--phase all`: live Kavrion
+`out/kavrion-live-final66/`). Libvirt real `--phase all`: live Kavrion
 (ISO9660 + SquashFS + loop + overlay, `Startup finished` ~2,3-3,6 s),
 autoinstalación `core` (`X_AUR_TOOLS=0`) hasta `KAVRION_INSTALL_DONE` con
 `post-install validation passed` y sin `target is busy`, y arranque del qcow2
 instalado con Kavrion, login `x`/`kavrion`, `/proc/version` Kavrion y
-`os-release` X; ciclo completo 13 min 53 s. Histórico 2026-12-17: E2E offline
+`os-release` X; ciclo completo 13 min 25 s. Histórico 2026-12-17: E2E offline
 `core` con validación y autoinstalación `cidata` en 58 s, arranque ~28 s. Logs
 y artefactos locales de laboratorio (no versionados).
 
@@ -255,20 +255,20 @@ Solo modo UEFI y raíz ext4 sin journal; LUKS y btrfs no están soportados por
 el kernel Kavrion actual. Detalle en [instalador-y-iso.md](instalador-y-iso.md).
 
 Validación local en libvirt real (2026-12-22): ISO online final
-`out/kavrion-live-final57/kavrion-2026.12.20-x86_64.iso` (870.481.920 bytes,
+`out/kavrion-live-final65/kavrion-2026.12.20-x86_64.iso` (870.498.304 bytes,
 SHA-256
-`b45af54df3224c6f91a8db6efaa905f4fb70f16352c02eb149217815c4d06c94`,
+`616997ff3358909a37fbee90251b6f1ecc8ce667f5e96a9510e171d2924cb665`,
 reproducible bit a bit con `SOURCE_DATE_EPOCH=1797724800` en dos builds con
 workdirs limpios). `libvirt-live-smoke.py --phase all` (`live`, `auto` core con
-`X_AUR_TOOLS=0`, `installed`) verde en 13 min 53 s (autoinstalación core
-~12 min 50 s): `KAVRION_INSTALL_DONE`, `post-install validation passed`, sin
+`X_AUR_TOOLS=0`, `installed`) verde en 13 min 25 s (autoinstalación core
+~12 min 20 s): `KAVRION_INSTALL_DONE`, `post-install validation passed`, sin
 `target is busy`; el qcow2 instalado arranca con Kavrion (`kavrion-init: root
 mounted /dev/vda2 init=/usr/lib/systemd/systemd`), login `x`/`kavrion`,
 `/proc/version` Kavrion y `os-release` X. `os-release` es X
 (`NAME/PRETTY_NAME="X"`, `ID=x`, `ID_LIKE=arch`), `/etc/issue` `X (Kavrion)
 (\l)`, `uname -s` sigue siendo `Linux` por ABI y el live Kavrion no usa
-`quiet`. El E2E interactivo full/Hyprland con el nuevo live Kavrion queda
-pendiente; el ciclo anterior con live Arch (1257 s) es histórico. Histórico
+`quiet`. El E2E interactivo full/Hyprland con `final65` y el login gráfico SDDM están
+validados; el ciclo anterior con live Arch (1257 s) es histórico. Histórico
 2026-12-17: E2E offline `core` (210 paquetes consultables, 36 obligatorios),
 autoinstalación `cidata` en 58 s y arranque ~28 s. Logs y artefactos locales
 de laboratorio (no versionados).
@@ -326,20 +326,20 @@ initramfs oficial, normaliza el timestamp PE y llama a `mkxiso` con el perfil
 online. El ISO no contiene `.xp` ni repo Kavrion local: copia kernel, scripts y
 herramientas directamente y el instalador descarga userland Arch/AUR online.
 ISO online final (2026-12-22):
-`out/kavrion-live-final57/kavrion-2026.12.20-x86_64.iso`, SHA-256
-`b45af54df3224c6f91a8db6efaa905f4fb70f16352c02eb149217815c4d06c94`,
+`out/kavrion-live-final65/kavrion-2026.12.20-x86_64.iso`, SHA-256
+`616997ff3358909a37fbee90251b6f1ecc8ce667f5e96a9510e171d2924cb665`,
 reproducible bit a bit con `SOURCE_DATE_EPOCH=1797724800` (dos workdirs limpios
-con el mismo hash: `out/kavrion-live-final57/` y `out/kavrion-live-final58/`;
+con el mismo hash: `out/kavrion-live-final65/` y `out/kavrion-live-final66/`;
 `KAVRION_ALA_DATE=YYYY/MM/DD` congela paquetes online si se necesita). El live
 arranca con KBI/initramfs live de Kavrion (ISO9660 + SquashFS + loop +
 overlay, systemd-boot UEFI), sin kernel Arch ni `quiet`, con trazas
 `X (Kavrion): ...` y `Startup finished` ~2,3-3,6 s; los menús usan
 `X (Kavrion)` y la marca visible es X + Kavrion. El instalador fija
 `parallel_downloads = 32` y `xpm` extrae ficheros regulares con `BufWriter` de
-1 MiB (`XPM_EXTRACT_WORKERS=1`), con autoinstalación core ~12 min 50 s. El sistema
+1 MiB (`XPM_EXTRACT_WORKERS=1`), con autoinstalación core ~12 min 20 s. El sistema
 instalado arranca con el kernel Kavrion (`/proc/version` Kavrion, `uname -s`
-Linux por ABI). Quedan pendientes el E2E interactivo full/Hyprland con el nuevo
-live, el release firmado y el hardware físico.
+Linux por ABI). El E2E interactivo full/Hyprland y el login gráfico SDDM están
+validados con `final65`; quedan pendientes el release firmado y el hardware físico.
 
 El perfil `repos/kernel-packaging/iso/` basado en `mkarchiso` queda **legado**
 y se conserva solo como referencia/laboratorio:
