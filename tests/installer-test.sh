@@ -259,6 +259,8 @@ check "installer configures xpm + Arch keyrings" bash -c \
     "grep -Fq 'prepare_keyrings' '$PKG/installer/install.sh' && grep -Fq 'refresh_target_keyring' '$PKG/installer/install.sh' && grep -Fq 'pubring.kbx' '$PKG/installer/install.sh'"
 check "systemd branding is version-agnostic" bash -c \
     "grep -Fq 'brand_systemd_binary' '$PKG/installer/install.sh' && grep -Fq -- '-[0-9]+-arch' '$PKG/installer/install.sh' && ! grep -Fq '262.2-1-arch' '$PKG/installer/install.sh'"
+check "systemd branding accepts one- or multi-component versions" bash -c \
+    "printf '263-1-arch\n262.3-1-arch\n' | grep -Eo '[0-9]+(\.[0-9]+)*-[0-9]+-arch' | tr '\n' ' ' | grep -Fq '263-1-arch 262.3-1-arch ' && ! printf '263-1-kavr\n' | grep -Eq '[0-9]+(\.[0-9]+)*-[0-9]+-arch'"
 check "validation checks -kavr version without hardcoding 262.2" bash -c \
     "grep -Fq 'systemd version branded -kavr' '$PKG/installer/validate.sh' && ! grep -Fq '262.2-1-kavr' '$PKG/installer/validate.sh'"
 

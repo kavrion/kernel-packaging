@@ -1114,7 +1114,7 @@ brand_systemd_binary() {
     done
     local branded_any=0
     for bin in "${bins[@]}"; do
-        token="$(grep -aoE '[0-9]+(\.[0-9]+)+-[0-9]+-arch' "$bin" | head -1 || true)"
+        token="$(grep -aoE '[0-9]+(\.[0-9]+)*-[0-9]+-arch' "$bin" | head -1 || true)"
         if [[ -n "$token" ]]; then
             branded="${token%-arch}-kavr"
             escaped="$(printf '%s' "$token" | sed 's/[.[\*^$()+?{|]/\\&/g')"

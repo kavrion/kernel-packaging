@@ -357,9 +357,9 @@ validate_target() {
         "test -e '$mnt/var/.updated' && ! test '$mnt/var/.updated' -ot '$mnt/usr'"
     validate_run "hwdb.bin present" test -s "$mnt/etc/udev/hwdb.bin"
     validate_run "systemd version branded -kavr" bash -c \
-        "grep -aoE '[0-9]+(\\.[0-9]+)+-[0-9]+-kavr' '$mnt/usr/lib/systemd/systemd' | grep -q -- '-kavr'"
+        "grep -aoE '[0-9]+(\\.[0-9]+)*-[0-9]+-kavr' '$mnt/usr/lib/systemd/systemd' | grep -q -- '-kavr'"
     validate_run "systemd package version no longer uses -arch suffix" bash -c \
-        "! grep -aoE '[0-9]+(\\.[0-9]+)+-[0-9]+-arch' '$mnt/usr/lib/systemd/systemd' '$mnt/usr/lib/systemd/systemd-udevd' '$mnt/usr/lib/systemd/libsystemd-shared-'*.so '$mnt/usr/lib/systemd/libsystemd-core-'*.so 2>/dev/null | grep -q -- '-arch'"
+        "! grep -aoE '[0-9]+(\\.[0-9]+)*-[0-9]+-arch' '$mnt/usr/lib/systemd/systemd' '$mnt/usr/lib/systemd/systemd-udevd' '$mnt/usr/lib/systemd/libsystemd-shared-'*.so '$mnt/usr/lib/systemd/libsystemd-core-'*.so 2>/dev/null | grep -q -- '-arch'"
     validate_run "systemd machine type text applied" \
         grep -aq 'Detected machine type' "$mnt/usr/lib/systemd/systemd"
 

@@ -42,5 +42,9 @@ if ! network_setup; then
 fi
 INSTALL_JSON="${X_INSTALL_JSON:-${X_CONFIG_OUT:-/tmp/x-install.json}}"
 export X_CONFIG_OUT="$INSTALL_JSON" X_INSTALL_JSON="$INSTALL_JSON"
+# Start the TUI on a clean screen so console boot logs do not remain above it.
+if [[ -t 1 && "${TERM:-dumb}" != "dumb" ]]; then
+    printf '\033[2J\033[H'
+fi
 bash "$DIR/configurator.sh" || exit 1
 bash "$DIR/install.sh"
