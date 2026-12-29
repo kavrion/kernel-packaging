@@ -32,7 +32,7 @@ Contenido:
 ```
 
 `initramfs.cpio` es el initramfs oficial generado por `initramfs/build.sh`
-(no el initramfs de fixtures de `kernel-tests`). Al construir con `xpkg
+(no el initramfs de fixtures de `repos/tests`). Al construir con `xpkg
 kavrion kernel`, el `.xp` contiene el mismo layout salvo el enlace `current`,
 `kavrion-kernel-sync` y las licencias; `install.sh` crea `current` y `x kernel
 sync` lo repara si falta, acepta un único directorio `<version>-kavrion` y
@@ -73,11 +73,14 @@ opcional pero el instalador la incluye como herramienta obligatoria (en el ISO
 online se copia directo y en el modo legado va en el repositorio local).
 Contiene la CLI de aprovisionamiento (`x setup`, `x kernel sync|list|rollback`,
 `x info`, `x update`), las fases root/user, los scripts de `xinstall`
-(incluida la validación post-instalación `validate.sh`), `scripts/tools/` y la
-configuración vendorizada `scripts/config/equisdots/`, descritos en
-[instalador-y-iso.md](instalador-y-iso.md). El payload equisdots/Quickshell
-incluye el despliegue de plugins (`ui/plugins/<id>` y `hypr/plugins/<id>`),
-wrappers `davinci`/`davincix` y configuración de teclado/locale por usuario.
+(incluida la validación post-instalación `validate.sh`) y `scripts/tools/`,
+descritos en [instalador-y-iso.md](instalador-y-iso.md) y sus subpáginas en
+[`instalador-y-iso/`](instalador-y-iso/). El escritorio Hyprland/equisdots no
+se vendoriza en el repositorio: `scripts/tools/hyprland-install.sh` clona
+`equisdots/dots` upstream, ejecuta `dots install` (plugins, payload y ajustes)
+y aplica helpers X; `scripts/install/user-seed.sh` genera los overrides de
+usuario (teclado/XWayland, locale, `environment.d` y configs mínimas de
+Sway/Niri).
 
 ### xpm, xpkg y xpm-aur (repositorio local)
 
