@@ -1,10 +1,18 @@
-# kernel-packaging
+# packaging
 
 
-> **Actualización 2026-12-25:** están integradas las correcciones de teclado PS/2/VGA,
-> SMP con 10-16 vCPU, `O_NONBLOCK` de consola (systemd 263), branding de
-> systemd sin punto de versión y la consola GOP monocroma a pantalla completa
-> (sin franjas de color, con ANSI/cursor/UTF-8 para el TUI). La ISO vigente es
+> **Estado 2026-12-29:** todos los repositorios están commiteados y mergeados a
+> `main`/`dev`, con árbol limpio. Validación vigente: workspace con 3006 tests,
+> `fmt`/`clippy`/UEFI OK y `repos/packaging/tests/run.sh` OK. En esta oleada no
+> se re-ejecutaron builds de ISO, `mkxiso/tests/test.sh`, `xpm`/`xpkg`/`xpm-aur`
+> ni smokes QEMU/libvirt; la última pasada histórica de `mkxiso` dio 785/786
+> (fallo preexistente del caso 629).
+
+> **Histórico 2026-12-25 (última ISO construida):** están integradas las
+> correcciones de teclado PS/2/VGA, SMP con 10-16 vCPU, `O_NONBLOCK` de consola
+> (systemd 263), branding de systemd sin punto de versión y la consola GOP
+> monocroma a pantalla completa (sin franjas de color, con ANSI/cursor/UTF-8
+> para el TUI). La última ISO construida es
 > `out/kavrion-live-final69/kavrion-2026.12.20-x86_64.iso` (871.362.560 bytes,
 > SHA-256
 > `bb7c9166efcc76690623df12dda4ddad0a54dc50f8584d3664b7c623cb87e038`,
@@ -83,20 +91,29 @@ es solo último recurso tras 10 reintentos (no fue necesario en E2E).
 staging offline y `x kernel rollback`; `x update` comprueba ESP/stage antes de
 actualizar paquetes. El generador oficial de ISO es **`mkxiso`** con los
 perfiles `mkxiso/profile` (online) y `mkxiso/profile-full` (Hyprland); el
-perfil `iso/` basado en `mkarchiso` queda marcado como legado. El ISO online
-final es `out/kavrion-live-final65/kavrion-2026.12.20-x86_64.iso` (870.498.304
-bytes, SHA-256
-`616997ff3358909a37fbee90251b6f1ecc8ce667f5e96a9510e171d2924cb665`,
-reproducible bit a bit con `SOURCE_DATE_EPOCH=1797724800`; segundo build en
-`out/kavrion-live-final66/`). El live arranca con KBI/initramfs live de Kavrion
+perfil `iso/` basado en `mkarchiso` queda marcado como legado. La última ISO
+construida (2026-12-25; no re-ejecutada en la oleada 2026-12-29) es
+`out/kavrion-live-final69/kavrion-2026.12.20-x86_64.iso` (871.362.560 bytes,
+SHA-256
+`bb7c9166efcc76690623df12dda4ddad0a54dc50f8584d3664b7c623cb87e038`,
+reproducible bit a bit con `SOURCE_DATE_EPOCH=1797724800` en
+`out/kavrion-live-final70/`). El live arranca con KBI/initramfs live de Kavrion
 (ISO9660 + SquashFS + loop + overlay, systemd-boot UEFI), sin kernel Arch ni
-`quiet`. Validación 2026-12-22: `tests/run.sh` OK (252 checks `ok -`,
-shellcheck y guards), `mkxiso` 786/786, `xpm` 564, libvirt `--phase all`
-(`live`, `auto` core con `X_AUR_TOOLS=0` e `installed`) verde en 13 min 25 s
-(autoinstalación core ~12 min 20 s), `KAVRION_INSTALL_DONE`, `post-install
-validation passed`, login `x`/`kavrion`, `/proc/version` Kavrion y
-`os-release` X. Quedan pendientes el E2E interactivo full/Hyprland con este
-live, el release firmado y el hardware físico UEFI/Secure Boot/TPM.
+`quiet`.
+
+Validación vigente (2026-12-29): `repos/packaging/tests/run.sh` OK; en el
+workspace pasan los 3006 tests y `fmt`/`clippy`/UEFI. No se re-ejecutaron
+builds de ISO, `mkxiso`, `xpm`/`xpkg`/`xpm-aur` ni smokes QEMU/libvirt en esta
+oleada; la última pasada histórica de `mkxiso` dio 785/786 (fallo preexistente
+del caso 629). Histórico 2026-12-25: `tests/run.sh` OK (252 checks `ok -`,
+shellcheck y guards), `mkxiso` 786/786, `xpm` 564, `xpkg` 335, `xpm-aur` 83;
+libvirt `--phase all` (`live`, `auto` core con `X_AUR_TOOLS=0` e `installed`)
+verde en 13 min 25 s, `KAVRION_INSTALL_DONE`, `post-install validation passed`,
+login `x`/`kavrion`, `/proc/version` Kavrion y `os-release` X. Quedan
+pendientes el release firmado de producción y el hardware físico
+UEFI/Secure Boot/TPM; el E2E interactivo full/Hyprland con `final65` queda como
+histórico (wrapper de 3 h agotado en `x setup --user`, finalización manual y
+login SDDM con contraseña/autologin validados).
 
 ## Uso rápido
 
@@ -132,8 +149,10 @@ X_DRY=1 X_INSTALL_JSON=/tmp/x-install.json bash repos/packaging/installer/instal
 bash repos/packaging/iso/build-iso.sh
 ```
 
-`dist` incluye `repos/packaging` y el resto de `repos/kernel*`, además
-de `vendor/`, `libs/` y `.cargo/`, así que el build puede hacerse offline. Ver
+`dist` incluye `repos/packaging` y el resto de repositorios de componentes bajo
+`repos/` (carpetas sin prefijo `kernel-`, con los packages `kernel-*`
+conservando su nombre), además de `vendor/`, `libs/` y `.cargo/`, así que el
+build puede hacerse offline. Ver
 [`docs/build-e-instalacion.md`](docs/build-e-instalacion.md).
 
 | Documento | Contenido |
@@ -141,15 +160,15 @@ de `vendor/`, `libs/` y `.cargo/`, así que el build puede hacerse offline. Ver
 | [`docs/proposito-y-estado.md`](docs/proposito-y-estado.md) | Propósito, estado actual y nota de workspace. |
 | [`docs/paquetes.md`](docs/paquetes.md) | Metadatos, contenido instalado y política de los paquetes. |
 | [`docs/build-e-instalacion.md`](docs/build-e-instalacion.md) | Build con makepkg/xpkg, repositorio local, tests, instalación e ISO. |
-| [`docs/instalador-y-iso.md`](docs/instalador-y-iso.md) | Initramfs oficial, CLI `x`, `xinstall`, autoinstalación y perfiles ISO. |
+| [`docs/instalador-y-iso.md`](docs/instalador-y-iso.md) | Índice de initramfs oficial, CLI `x`, `xinstall`, autoinstalación, medio live y pruebas (detalle en [`docs/instalador-y-iso/`](docs/instalador-y-iso/)). |
 | [`docs/kbi-y-secure-boot.md`](docs/kbi-y-secure-boot.md) | KBI, alcance de la firma, claves, inscripción OVMF y smokes Secure Boot/TPM. |
 | [`docs/tpm2-diseno.md`](docs/tpm2-diseno.md) | TPM2 en Kavrion: implementación actual, evidencia QEMU y límites. |
 | [`docs/licencia.md`](docs/licencia.md) | Licencia doble y archivos de licencia. |
 | [`docs/tecnica.md`](docs/tecnica.md) | Paquete, política, initramfs, KBI, versionado, integración con xpm y testing. |
 | [`docs/estructura.md`](docs/estructura.md) | Árbol, responsabilidades, flujos y dónde añadir piezas. |
 
-Diseño interno: notas privadas de `kernel-meta` (`docs/23`, `docs/24` y
-`docs/25`), fuera de este repositorio.
+Diseño interno: notas privadas del repo `kavrion/meta` (`docs/23`, `docs/24`
+y `docs/25`), fuera de este repositorio.
 
 Portal de documentación: [`docs/README.md`](docs/README.md) (índice y estado).
 

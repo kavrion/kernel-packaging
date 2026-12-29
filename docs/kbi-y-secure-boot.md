@@ -1,7 +1,7 @@
 # KBI, generaciones y Secure Boot
 
-Detalle canónico: [tecnica.md](tecnica.md) §4. Diseño de TPM2 para la
-siguiente oleada: [tpm2-diseno.md](tpm2-diseno.md).
+Detalle canónico: [tecnica.md](tecnica.md) §4. TPM2 en Kavrion (implementación
+actual, evidencia QEMU y límites): [tpm2-diseno.md](tpm2-diseno.md).
 
 ## 1. KBI, stub y alcance de la firma
 
@@ -99,7 +99,7 @@ de la imagen firmada.
 
 ## 3. Herramientas locales sin root
 
-Las pruebas de este repo y los smokes de `kernel-tests` usan `sbsign`,
+Las pruebas de este repo y los smokes de `repos/tests` usan `sbsign`,
 `sbverify` (sbsigntools), `virt-fw-vars` (virt-firmware) y `openssl`. Se pueden
 instalar con los paquetes del sistema o extraer los paquetes Arch en
 `cache/tools/root` sin root:
