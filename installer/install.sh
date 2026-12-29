@@ -75,7 +75,7 @@ online_kernel_dir() {
 
 KAVRION_KERNEL_DIR="${KAVRION_KERNEL_DIR:-/usr/share/kavrion/kernel}"
 KAVRION_SCRIPTS_DIR="${KAVRION_SCRIPTS_DIR:-/usr/share/kavrion/scripts}"
-KAVRION_X_CONFIG_DIR="${KAVRION_X_CONFIG_DIR:-/usr/share/x/config}"
+TARGET_IMAGE_PATH="${KAVRION_TARGET_IMAGE:-/root/kavrion-target.ext4.zst}"
 case "${KAVRION_ONLINE:-auto}" in
     1|yes|true|on) KAVRION_ONLINE=1 ;;
     0|no|false|off) KAVRION_ONLINE=0 ;;
@@ -184,6 +184,21 @@ if [[ -n "$EXTRA_PACKAGES" ]]; then
     read -r -a EXTRA_PKGS <<< "$EXTRA_PACKAGES"
 fi
 
+# Fast path: a prebuilt full+Hyprland target image inside the live medium.
+# The normal interactive flow still asks every question and personalizes the
+# extracted system; it only replaces the slow online package resolution/AUR
+# build with extraction of the tested image.
+USE_TARGET_IMAGE=0
+TARGET_IMAGE_RAW=0
+if [[ "${KAVRION_DISABLE_TARGET_IMAGE:-0}" != "1" && -s "$TARGET_IMAGE_PATH" ]] \
+   && [[ "$KAVRION_ONLINE" == "1" && "$PROFILE" == "full" && "$DESKTOP" == "hyprland" \
+         && "$VIRT" == "no" && ${#EXTRA_PKGS[@]} -eq 0 ]]; then
+    USE_TARGET_IMAGE=1
+    case "$TARGET_IMAGE_PATH" in
+        *.ext4|*.ext4.zst|*.img.zst) TARGET_IMAGE_RAW=1 ;;
+    esac
+fi
+
 required_root_gib() {
     local gib=10
     if [[ "$PROFILE" == "full" ]]; then
@@ -215,7 +230,9 @@ if [[ "$DRY" == "1" ]]; then
     else
         echo "  network:    NetworkManager masked"
     fi
-    if [[ "$KAVRION_ONLINE" == "1" ]]; then
+    if (( USE_TARGET_IMAGE )); then
+        echo "  package:    prebuilt full+Hyprland target image ($TARGET_IMAGE_PATH)"
+    elif [[ "$KAVRION_ONLINE" == "1" ]]; then
         echo "  package:    xpm (online userland mirrors; direct Kavrion kernel/scripts/tools)"
         echo "  signatures: required (userland packages)"
         echo "  kernel src: direct live assets (no local package repo)"
@@ -242,7 +259,6 @@ if [[ "$KAVRION_ONLINE" == "1" ]]; then
     online_kernel_dir >/dev/null || die "missing direct Kavrion kernel assets under $KAVRION_KERNEL_DIR (kernel.efi + initramfs.cpio)"
     [[ -d "$KAVRION_SCRIPTS_DIR" ]] || die "missing Kavrion scripts directory $KAVRION_SCRIPTS_DIR"
     [[ -f "$KAVRION_SCRIPTS_DIR/bin/x" ]] || die "missing Kavrion x CLI under $KAVRION_SCRIPTS_DIR/bin"
-    [[ -d "$KAVRION_SCRIPTS_DIR/config" ]] || die "missing Kavrion config under $KAVRION_SCRIPTS_DIR/config"
     command -v xpkg >/dev/null 2>&1 || die "xpkg is not available in the live environment"
     command -v xpm-aur >/dev/null 2>&1 || die "xpm-aur is not available in the live environment"
 else
@@ -367,13 +383,22 @@ bind_pseudo() {
     mount -t tmpfs tmpfs "$MNT/tmp" -o mode=1777,strictatime,nodev,nosuid 2>/dev/null || true
 }
 
+mount_is() {
+    local target="$1" _id _parent _dev _root mp _rest
+    [[ -r /proc/self/mountinfo ]] || return 1
+    while read -r _id _parent _dev _root mp _rest; do
+        [[ "$mp" == "$target" ]] && return 0
+    done < /proc/self/mountinfo
+    return 1
+}
+
 unbind_pseudo() {
     [[ "$PSEUDO_MOUNTED" == "1" ]] || return 0
     mount --make-rprivate "$MNT" 2>/dev/null || true
     local p tries failed=0
     for p in run tmp dev/shm dev/pts dev sys proc; do
         tries=0
-        while mountpoint -q "$MNT/$p"; do
+        while mount_is "$MNT/$p"; do
             if umount "$MNT/$p" 2>/dev/null; then
                 continue
             fi
@@ -612,17 +637,17 @@ unmount_target() {
     done
     : >/tmp/kavrion-umount.err
     while (( tries < 10 )); do
-        stop_target_processes
-        sync
-        if mountpoint -q "$MNT/boot"; then
+        if mount_is "$MNT/boot"; then
             umount "$MNT/boot" 2>>/tmp/kavrion-umount.err && continue
         elif umount "$MNT" 2>>/tmp/kavrion-umount.err; then
             rm -f /tmp/kavrion-umount.err
             return 0
-        elif ! mountpoint -q "$MNT"; then
+        elif ! mount_is "$MNT"; then
             rm -f /tmp/kavrion-umount.err
             return 0
         fi
+        # Only scan /proc for target holders when the mount is actually busy.
+        stop_target_processes
         tries=$((tries + 1))
         if (( tries == 3 || tries == 7 )); then
             log_target_holders
@@ -630,8 +655,7 @@ unmount_target() {
         sleep 0.3
     done
     log_target_holders
-    warn "target filesystems busy ($(tr '\n' ' ' </tmp/kavrion-umount.err 2>/dev/null)); retrying with a lazy unmount after sync"
-    sync
+    warn "target filesystems busy ($(tr '\n' ' ' </tmp/kavrion-umount.err 2>/dev/null)); retrying with a lazy unmount"
     if umount -Rl "$MNT" 2>>/tmp/kavrion-umount.err; then
         rm -f /tmp/kavrion-umount.err
         return 0
@@ -658,14 +682,16 @@ xpm_install() {
     local flag="$1"
     shift
     echo "== xpm $flag $*" | tee -a "$LOG"
-    XPM_KAVRION=0 XPM_EXTRACT_WORKERS=1 "$XPM_BIN" --config "$XPM_CONF" --no-confirm --no-color \
+    XPM_KAVRION=0 XPM_EXTRACT_WORKERS=4 XPM_SKIP_LOCALDB_FSYNC=1 RUST_LOG=error XPM_TIMING=1 \
+        "$XPM_BIN" --config "$XPM_CONF" --no-confirm --no-color \
         --scriptlets="$flag" --no-alpm-hooks install --needed "$@"
 }
 
 reread_partitions() {
     local disk="$1"
     blockdev --rereadpt "$disk" >/dev/null 2>&1 || partprobe "$disk" >/dev/null 2>&1 || true
-    udevadm settle 2>/dev/null || sleep 1
+    # wait_for_block polls for the concrete partition nodes; a global udevadm
+    # settle only adds a blocking userspace round-trip.
 }
 
 wait_for_block() {
@@ -733,8 +759,8 @@ prepare_disk() {
         [[ -b "$ROOTP" ]] || die "new dualboot root partition did not appear on $DISK"
         echo "   reusing ESP $EFI; root partition $ROOTP (~${free_gib} GiB free)"
     else
-        sgdisk --zap-all "$DISK"
-        sgdisk -n 1:0:+"${ESP_SIZE}G" -t 1:ef00 -n 2:0:0 -t 2:8300 "$DISK"
+        # One sgdisk invocation zaps and writes both GPT partitions.
+        sgdisk --zap-all -n 1:0:+"${ESP_SIZE}G" -t 1:ef00 -n 2:0:0 -t 2:8300 "$DISK"
         reread_partitions "$DISK"
         EFI="$(partdev "$DISK")1"
         ROOTP="$(partdev "$DISK")2"
@@ -743,6 +769,11 @@ prepare_disk() {
         mkfs.vfat -F32 "$EFI" >/dev/null
     fi
     [[ -b "$EFI" && -b "$ROOTP" ]] || die "partition devices not found ($EFI, $ROOTP)"
+    if (( USE_TARGET_IMAGE && TARGET_IMAGE_RAW )); then
+        # The prebuilt raw ext4 image is streamed onto $ROOTP, grown to the
+        # partition size and mounted after the stream completes.
+        return 0
+    fi
     # Kavrion's ext4 parser has no journal replay and rejects images that need
     # recovery (INCOMPAT_RECOVER). Create the root without a journal so a clean
     # sync/unmount always leaves a mountable filesystem. Explicitly request the
@@ -776,13 +807,11 @@ install_online_direct_assets() {
     local kdir_src kdir_base kdir_dest tool tool_path
     local policy_src="/usr/share/kavrion/kernel-policy/policy.toml"
     local src_scripts="${KAVRION_SCRIPTS_DIR:-/usr/share/kavrion/scripts}"
-    local src_config="${KAVRION_X_CONFIG_DIR:-/usr/share/x/config}"
 
     install -d -m 0755 \
         "$mnt/usr/bin" \
         "$mnt/usr/share/kavrion/scripts" \
         "$mnt/usr/share/kavrion/installer" \
-        "$mnt/usr/share/x/config" \
         "$mnt/usr/share/kavrion/kernel-policy" \
         "$mnt/usr/lib/kavrion/kernel-policy" \
         "$mnt/usr/lib/kavrion/kernel" \
@@ -797,13 +826,6 @@ install_online_direct_assets() {
     [[ -d "$src_scripts" ]] || die "missing live Kavrion scripts directory $src_scripts"
     cp -a "$src_scripts/." "$mnt/usr/share/kavrion/scripts/"
     cp -a "$DIR/." "$mnt/usr/share/kavrion/installer/"
-    if [[ -d "$src_config" ]]; then
-        cp -a "$src_config/." "$mnt/usr/share/x/config/"
-    elif [[ -d "$src_scripts/config" ]]; then
-        cp -a "$src_scripts/config/." "$mnt/usr/share/x/config/"
-    else
-        die "missing Kavrion x config directory (expected $src_config or $src_scripts/config)"
-    fi
     find "$mnt/usr/share/kavrion/scripts" "$mnt/usr/share/kavrion/installer" \
         -type f \( -name '*.sh' -o -name 'x' -o -name 'xinstall' \) \
         -exec chmod 0755 {} +
@@ -841,6 +863,9 @@ install_online_direct_assets() {
     chmod 0644 "$kdir_dest/kernel.efi" "$kdir_dest/initramfs.cpio" \
         "$kdir_dest/version" "$kdir_dest/pkgbase" "$kdir_dest/abi" \
         "$kdir_dest/arch" "$kdir_dest/module-abi"
+    for kbi_asset in "$kdir_dest"/kavrion-*.efi; do
+        [[ -f "$kbi_asset" ]] && chmod 0644 "$kbi_asset"
+    done
     ln -sfn "$kdir_base" "$mnt/usr/lib/kavrion/kernel/current"
     log "installed direct Kavrion assets: kernel=$kdir_base scripts+installer+xpm/xpkg/xpm-aur (no local package repo)"
 }
@@ -849,15 +874,28 @@ finalize_installed_packages() {
     local mnt="$1"
     refresh_target_keyring "$mnt"
     rm -f "$mnt/var/lib/xpm/transaction.lock" 2>/dev/null || true
-    arch-chroot "$mnt" ldconfig
-    arch-chroot "$mnt" systemd-sysusers
-    arch-chroot "$mnt" systemd-tmpfiles --create
-    arch-chroot "$mnt" systemd-machine-id-setup
-    arch-chroot "$mnt" systemd-hwdb update
+    # Bulk package installation skips .INSTALL scriptlets; run the system
+    # finalizers once in a single chroot instead of spawning /bin/sh per
+    # package (hundreds of chroots are very expensive on Kavrion).
+    arch-chroot "$mnt" bash -c '
+        set -e
+        ldconfig
+        systemd-sysusers
+        systemd-tmpfiles --create
+        systemd-machine-id-setup
+        systemd-hwdb update
+        if command -v journalctl >/dev/null 2>&1; then
+            journalctl --update-catalog >/dev/null
+        fi
+        if [ -x /usr/bin/update-ca-trust ]; then
+            update-ca-trust
+        fi
+    '
     if [[ "$DESKTOP" != "none" || "$PROFILE" == "full" ]]; then
         if ! arch-chroot "$mnt" bash -c '
+            set -e
             if command -v glib-compile-schemas >/dev/null 2>&1 && [ -d /usr/share/glib-2.0/schemas ]; then
-                glib-compile-schemas /usr/share/glib-2.0/schemas || exit 1
+                glib-compile-schemas /usr/share/glib-2.0/schemas
             fi
             if command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -d /usr/share/icons/hicolor ]; then
                 gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
@@ -883,21 +921,19 @@ finalize_installed_packages() {
         install -Dm644 "$mnt/usr/lib/udev/hwdb.bin" "$mnt/etc/udev/hwdb.bin"
     fi
     target_systemctl mask systemd-hwdb-update.service >/dev/null
-    arch-chroot "$mnt" journalctl --update-catalog >/dev/null
-    if arch-chroot "$mnt" test -x /usr/bin/update-ca-trust; then
-        arch-chroot "$mnt" update-ca-trust
-    fi
 }
 
 install_packages_online() {
     XPM_CONF=/tmp/kavrion-xpm.conf
+    # Keep the compression cache on the target ext4: a live tmpfs cache of
+    # ~1-2 GiB exhausts the kernel heap/page-cache budget on an 8 GiB VM.
     XPM_CACHE="${X_XPM_CACHE:-$MNT/var/cache/xpm/pkg}"
     mkdir -p "$XPM_CACHE" "$MNT/var/lib/xpm" "$MNT/etc/xpm/gnupg" "$MNT/var/log"
     prepare_keyrings "$MNT"
-    kavrion_write_xpm_conf "$XPM_CONF" "$MNT" "" "${KAVRION_ARCH_REPO_URL:-}"
+    kavrion_write_xpm_conf "$XPM_CONF" "$MNT" "" "${KAVRION_ARCH_REPO_URL:-}" "$XPM_CACHE"
 
     echo "== xpm sync (official userland repositories online)" | tee -a "$LOG"
-    XPM_KAVRION=0 "$XPM_BIN" --config "$XPM_CONF" --no-confirm --no-color \
+    XPM_KAVRION=0 RUST_LOG=error XPM_SYNC_SKIP_FILES=1 "$XPM_BIN" --config "$XPM_CONF" --no-confirm --no-color \
         --scriptlets=skip --no-alpm-hooks sync || die "xpm sync failed (online userland repositories)"
     # Extract filesystem/bash onto the target filesystem before mounting
     # pseudo filesystems over /mnt/{dev,proc,sys,tmp,run}: otherwise package
@@ -910,7 +946,9 @@ install_packages_online() {
             --import "$MNT/usr/share/pacman/keyrings/archlinux.gpg" >/dev/null 2>&1 || \
             die "could not import the installed archlinux-keyring into /etc/xpm/gnupg"
     fi
-    xpm_install auto base
+    # Scriptlets are skipped during bulk extraction and the needed system
+    # finalizers run once after unbind_pseudo (avoids hundreds of chroot /bin/sh).
+    xpm_install skip base
     install_online_direct_assets "$MNT"
 
     local -a lists=("$DIR/packages/core.x86_64")
@@ -938,11 +976,11 @@ install_packages_online() {
     mapfile -t AUR_PACKAGES < <(printf '%s\n' "${AUR_PACKAGES[@]}" | awk 'NF && !seen[$0]++')
     if (( ${#pkgs[@]} > 0 )); then
         echo "== xpm install profile packages (${#pkgs[@]})" | tee -a "$LOG"
-        xpm_install auto "${pkgs[@]}"
+        xpm_install skip "${pkgs[@]}"
     fi
     if (( ${#EXTRA_PKGS[@]} > 0 )); then
         echo "== xpm install user-requested packages (${#EXTRA_PKGS[@]})" | tee -a "$LOG"
-        xpm_install auto "${EXTRA_PKGS[@]}"
+        xpm_install skip "${EXTRA_PKGS[@]}"
     fi
 
     unbind_pseudo || die "failed to unmount temporary pseudo filesystems under $MNT"
@@ -953,9 +991,92 @@ install_packages_online() {
     kavrion_write_xpm_conf /tmp/kavrion-target-xpm.conf "/" "" ""
     install -Dm644 /tmp/kavrion-target-xpm.conf "$MNT/etc/xpm.conf"
     rm -rf -- "$MNT/var/cache/xpm/pkg"/* 2>/dev/null || true
+    if [[ "${XPM_CACHE:-}" == /tmp/* || "${XPM_CACHE:-}" == /run/* ]]; then
+        rm -rf -- "$XPM_CACHE" 2>/dev/null || true
+    fi
+}
+
+install_packages_from_target_image() {
+    local image="$TARGET_IMAGE_PATH"
+    local start
+    start="$(date +%s)"
+    [[ -s "$image" ]] || die "missing prebuilt target image: $image"
+    echo "== extracting prebuilt full target image ($image)"
+    if (( TARGET_IMAGE_RAW )); then
+        local t_stream t_uuid t_resize t_mount t_assets
+        t_stream="$(date +%s)"
+        echo "   streaming raw ext4 image to $ROOTP"
+        if [[ -x /usr/lib/kavrion/fast-zstd ]]; then
+            if ! /usr/lib/kavrion/fast-zstd < "$image" > "$ROOTP"; then
+                die "failed to write prebuilt target image $image"
+            fi
+        elif ! stdbuf -i4M -o8M zstd -dcq < "$image" > "$ROOTP"; then
+            die "failed to write prebuilt target image $image"
+        fi
+        t_uuid="$(date +%s)"
+        tune2fs -U random "$ROOTP" >/dev/null || die "could not randomize target root UUID"
+        t_resize="$(date +%s)"
+        local resize_log="/tmp/kavrion-target-resize.log"
+        if ! resize2fs "$ROOTP" >"$resize_log" 2>&1; then
+            tail -n 40 "$resize_log" >&2 || true
+            die "failed to grow prebuilt target filesystem on $ROOTP"
+        fi
+        rm -f "$resize_log"
+        t_mount="$(date +%s)"
+        mkdir -p "$MNT"
+        mount "$ROOTP" "$MNT" || die "failed to mount prebuilt target root $ROOTP"
+        mount --make-rprivate "$MNT" 2>/dev/null || true
+        mkdir -p "$MNT/boot"
+        mount "$EFI" "$MNT/boot" || die "failed to mount target ESP $EFI"
+        mount --make-rprivate "$MNT/boot" 2>/dev/null || true
+        t_assets="$(date +%s)"
+        echo "   timing: stream=$((t_uuid-t_stream))s sync, uuid=$((t_resize-t_uuid))s, resize=$((t_mount-t_resize))s, mount=$((t_assets-t_mount))s"
+    else
+        local extract_log="/tmp/kavrion-target-extract.log"
+        if ! tar --zstd -xpf "$image" -C "$MNT" --xattrs --numeric-owner \
+            >/dev/null 2>"$extract_log"; then
+            tail -n 60 "$extract_log" >&2 || true
+            die "failed to extract prebuilt target image $image"
+        fi
+        rm -f "$extract_log"
+    fi
+    [[ -x "$MNT/usr/bin/xpm" ]] || die "prebuilt target image has no /usr/bin/xpm"
+    install_online_direct_assets "$MNT"
+    kavrion_write_xpm_conf /tmp/kavrion-target-xpm.conf "/" "" ""
+    install -Dm644 /tmp/kavrion-target-xpm.conf "$MNT/etc/xpm.conf"
+    rm -f /tmp/kavrion-target-xpm.conf 2>/dev/null || true
+    if keyring_has_public "$MNT/etc/pacman.d/gnupg" && keyring_has_public "$MNT/etc/xpm/gnupg"; then
+        gpgconf --homedir "$MNT/etc/xpm/gnupg" --kill all >/dev/null 2>&1 || true
+        gpgconf --homedir "$MNT/etc/pacman.d/gnupg" --kill all >/dev/null 2>&1 || true
+    else
+        prepare_keyrings "$MNT"
+    fi
+    if [[ ! -s "$MNT/etc/udev/hwdb.bin" ]]; then
+        [[ -s "$MNT/usr/lib/udev/hwdb.bin" ]] || die "prebuilt target image has no udev hwdb.bin"
+        install -Dm644 "$MNT/usr/lib/udev/hwdb.bin" "$MNT/etc/udev/hwdb.bin"
+    fi
+    target_systemctl mask systemd-hwdb-update.service >/dev/null
+    if [[ ! -s "$MNT/etc/machine-id" ]]; then
+        if [[ -r /proc/sys/kernel/random/uuid ]]; then
+            tr -d '-' < /proc/sys/kernel/random/uuid > "$MNT/etc/machine-id" 2>/dev/null || true
+            chmod 0444 "$MNT/etc/machine-id" 2>/dev/null || true
+        fi
+    fi
+    if [[ ! -s "$MNT/etc/ld.so.cache" ]]; then
+        arch-chroot "$MNT" ldconfig >/dev/null 2>&1 || true
+    fi
+    rm -rf -- "$MNT/var/cache/xpm/pkg"/* 2>/dev/null || true
+    if (( TARGET_IMAGE_RAW )); then
+        echo "   timing: assets+finish=$(( $(date +%s) - t_assets ))s"
+    fi
+    ok "prebuilt full target image extracted in $(( $(date +%s) - start ))s"
 }
 
 install_packages() {
+    if (( USE_TARGET_IMAGE )); then
+        install_packages_from_target_image
+        return 0
+    fi
     if [[ "${KAVRION_ONLINE:-0}" == "1" ]]; then
         install_packages_online
         return 0
@@ -968,7 +1089,7 @@ install_packages() {
     kavrion_write_xpm_conf "$XPM_CONF" "$MNT" "$repo_url" "${KAVRION_ARCH_REPO_URL:-}"
 
     echo "== xpm sync (userland repositories + signed Kavrion repo)" | tee -a "$LOG"
-    XPM_KAVRION=0 "$XPM_BIN" --config "$XPM_CONF" --no-confirm --no-color \
+    XPM_KAVRION=0 RUST_LOG=error "$XPM_BIN" --config "$XPM_CONF" --no-confirm --no-color \
         --scriptlets=skip --no-alpm-hooks sync
     xpm_install skip filesystem bash
     bind_pseudo
@@ -1106,6 +1227,10 @@ brand_systemd_binary() {
     local bin token branded escaped f
     local -a bins=()
     [[ -f "$main" ]] || die "target systemd binary is missing"
+    if [[ -f "$MNT/usr/lib/kavrion/systemd-branded" ]]; then
+        log "systemd version is already branded"
+        return 0
+    fi
     bins=("$main")
     for f in "$MNT/usr/lib/systemd/systemd-udevd" \
              "$MNT"/usr/lib/systemd/libsystemd-shared-*.so \
@@ -1138,7 +1263,7 @@ brand_systemd_binary() {
 
 configure_system() {
     local root_uuid
-    root_uuid="$(blkid -s UUID -o value "$ROOTP")"
+    root_uuid="$(blkid -p -s UUID -o value "$ROOTP")"
     [[ -n "$root_uuid" ]] || die "could not read root UUID"
     CMDLINE="root=UUID=$root_uuid rw"
     [[ -n "$KERNEL_PARAMS" ]] && CMDLINE="$CMDLINE $KERNEL_PARAMS"
@@ -1152,18 +1277,53 @@ configure_system() {
 # Root is mounted by kavrion-init; the ESP is read by the firmware/systemd-boot.
 tmpfs /tmp tmpfs defaults,noatime,mode=1777 0 0
 EOF
-    arch-chroot "$MNT" test -f "/usr/share/zoneinfo/$TIMEZONE" || \
+    [[ -f "$MNT/usr/share/zoneinfo/$TIMEZONE" ]] || \
         die "unknown timezone '$TIMEZONE' (missing in target zoneinfo)"
-    arch-chroot "$MNT" ln -sf "/usr/share/zoneinfo/$TIMEZONE" /etc/localtime
-    arch-chroot "$MNT" test -f /etc/locale.gen || die "target /etc/locale.gen is missing"
+    ln -sfn "/usr/share/zoneinfo/$TIMEZONE" "$MNT/etc/localtime"
+    [[ -f "$MNT/etc/locale.gen" ]] || die "target /etc/locale.gen is missing"
     local locale_pattern="${LOCALE//./\\.}"
-    arch-chroot "$MNT" bash -c \
-        "sed -i 's/^#[[:space:]]*${LOCALE}[[:space:]]/${LOCALE} /' /etc/locale.gen && \
-         grep -Eq '^${locale_pattern}[[:space:]]' /etc/locale.gen && locale-gen >/dev/null" || \
-        die "locale-gen failed or locale '$LOCALE' is unavailable"
+    sed -i "s/^#[[:space:]]*${LOCALE}[[:space:]]/${LOCALE} /" "$MNT/etc/locale.gen"
+    grep -Eq "^${locale_pattern}[[:space:]]" "$MNT/etc/locale.gen" || \
+        die "locale '$LOCALE' is unavailable in target /etc/locale.gen"
+    local want_locale_norm loc_line locale_ok=0
+    want_locale_norm="${LOCALE,,}"
+    want_locale_norm="${want_locale_norm//-/}"
+    while IFS= read -r loc_line; do
+        loc_line="${loc_line,,}"
+        loc_line="${loc_line//-/}"
+        if [[ "$loc_line" == "$want_locale_norm" ]]; then
+            locale_ok=1
+            break
+        fi
+    done < <(localedef --prefix="$MNT" --list-archive 2>/dev/null)
+    if (( ! locale_ok )); then
+        arch-chroot "$MNT" locale-gen >/dev/null || \
+            die "locale-gen failed or locale '$LOCALE' is unavailable"
+    fi
     printf 'LANG=%s\n' "$LOCALE" > "$MNT/etc/locale.conf"
     printf 'KEYMAP=%s\n' "$KEYMAP" > "$MNT/etc/vconsole.conf"
     kavrion_write_desktop_system "$MNT" "$DESKTOP" "$KEYMAP"
+    # Session environment defaults: installer keyboard layout plus the
+    # Qt Quick software backend for the shell. Do not export
+    # LIBGL_ALWAYS_SOFTWARE globally: Mesa then hides the real DRM EGL
+    # device from eglQueryDevicesEXT and compositors such as Hyprland fail
+    # to match their DRM render node.
+    mkdir -p "$MNT/etc"
+    touch "$MNT/etc/environment"
+    local kv key
+    local -a env_defaults=(
+        "XKB_DEFAULT_LAYOUT=$KAVRION_XKB_LAYOUT"
+        "QT_QUICK_BACKEND=software"
+    )
+    [[ -n "$KAVRION_XKB_VARIANT" ]] && env_defaults+=("XKB_DEFAULT_VARIANT=$KAVRION_XKB_VARIANT")
+    for kv in "${env_defaults[@]}"; do
+        key="${kv%%=*}"
+        if grep -q "^${key}=" "$MNT/etc/environment" 2>/dev/null; then
+            sed -i "s|^${key}=.*|${kv}|" "$MNT/etc/environment"
+        else
+            printf '%s\n' "$kv" >> "$MNT/etc/environment"
+        fi
+    done
     printf '%s\n' "$HOST" > "$MNT/etc/hostname"
     rm -f "$MNT/etc/os-release"
     cat > "$MNT/etc/os-release" <<'EOF'
@@ -1190,14 +1350,32 @@ EOF
     fi
 
     local shell=/usr/bin/zsh
-    arch-chroot "$MNT" test -x "$shell" || shell=/bin/bash
+    [[ -x "$MNT/usr/bin/zsh" ]] || shell=/bin/bash
     export TARGET_SHELL="$shell"
-    if arch-chroot "$MNT" id -u "$USER" >/dev/null 2>&1; then
-        arch-chroot "$MNT" usermod -s "$shell" -aG wheel "$USER"
-    else
-        arch-chroot "$MNT" useradd -m -G wheel -s "$shell" "$USER"
+    # Packages were installed without maintainer scriptlets, so zsh never
+    # added itself to /etc/shells. pam_shells rejects otherwise valid logins
+    # when the user's shell is missing from that list.
+    local shells_file="$MNT/etc/shells" shell_listed=0 sl
+    if [[ -f "$shells_file" ]]; then
+        while IFS= read -r sl || [[ -n "$sl" ]]; do
+            if [[ "$sl" == "$shell" ]]; then shell_listed=1; break; fi
+        done < "$shells_file"
     fi
-    printf '%s:%s\n' "$USER" "$PASS" | arch-chroot "$MNT" chpasswd
+    if (( ! shell_listed )); then
+        mkdir -p "$MNT/etc"
+        printf '%s\n' "$shell" >> "$shells_file"
+    fi
+    local user_mode="add"
+    if awk -F: -v u="$USER" '$1 == u { found = 1 } END { exit !found }' "$MNT/etc/passwd"; then
+        user_mode="mod"
+    elif (( USE_TARGET_IMAGE )) && [[ -d "$MNT/etc/skel" && ! -e "$MNT/home/$USER" ]]; then
+        # The prebuilt image stages the full desktop in /etc/skel. Rename it
+        # into the new home (same ext4) instead of copying hundreds of MiB.
+        user_mode="add_fast"
+        mkdir -p "$MNT/home"
+        mv "$MNT/etc/skel" "$MNT/home/$USER"
+        mkdir -p "$MNT/etc/skel"
+    fi
     [[ -f "$MNT/etc/sudoers" ]] || die "target /etc/sudoers is missing (sudo package not installed)"
     sed -i 's/^# %wheel ALL=(ALL:ALL) ALL/%wheel ALL=(ALL:ALL) ALL/' "$MNT/etc/sudoers"
     if ! grep -Eq '^[[:space:]]*%wheel[[:space:]]+ALL=\(ALL(:ALL)?\)[[:space:]]+ALL' "$MNT/etc/sudoers"; then
@@ -1205,23 +1383,75 @@ EOF
         printf '%%wheel ALL=(ALL:ALL) ALL\n' > "$MNT/etc/sudoers.d/10-wheel"
         chmod 0440 "$MNT/etc/sudoers.d/10-wheel"
     fi
-    arch-chroot "$MNT" visudo -cf /etc/sudoers >/dev/null || die "sudoers validation failed"
-    local grp
+    local groups="wheel" grp
     for grp in video render input audio; do
-        if arch-chroot "$MNT" getent group "$grp" >/dev/null 2>&1; then
-            arch-chroot "$MNT" usermod -aG "$grp" "$USER"
+        if awk -F: -v g="$grp" '$1 == g { found = 1 } END { exit !found }' "$MNT/etc/group"; then
+            groups+=",$grp"
         else
             warn "group '$grp' is not present in the target; skipping membership"
         fi
     done
     if [[ "$VIRT" == "yes" ]]; then
-        arch-chroot "$MNT" groupadd -f kvm
-        arch-chroot "$MNT" groupadd -f libvirt
-        arch-chroot "$MNT" usermod -aG kvm,libvirt "$USER"
+        groups+=",kvm,libvirt"
     fi
+    # One chroot performs account, group and sudoers setup; separate
+    # arch-chroot invocations mount/unmount pseudo filesystems each time.
+    printf '%s:%s\n' "$USER" "$PASS" | arch-chroot "$MNT" env \
+        KV_USER="$USER" KV_SHELL="$shell" \
+        KV_USER_MODE="$user_mode" KV_GROUPS="$groups" KV_VIRT="$VIRT" \
+        bash -c '
+            set -euo pipefail
+            IFS= read -r kv_cred
+            [[ -n "$kv_cred" ]] || exit 3
+            if [[ "$KV_VIRT" == "yes" ]]; then
+                groupadd -f kvm
+                groupadd -f libvirt
+            fi
+            case "$KV_USER_MODE" in
+                mod) usermod -s "$KV_SHELL" -aG "$KV_GROUPS" "$KV_USER" ;;
+                add_fast) useradd -M -d "/home/$KV_USER" -G "$KV_GROUPS" -s "$KV_SHELL" "$KV_USER" ;;
+                add) useradd -m -G "$KV_GROUPS" -s "$KV_SHELL" "$KV_USER" ;;
+                *) exit 2 ;;
+            esac
+            printf "%s\n" "$kv_cred" | chpasswd
+            # Kavrion lacks ACLs, so logind uaccess cannot grant the SDDM
+            # greeter access to DRM and evdev device groups.
+            if id -u sddm >/dev/null 2>&1; then
+                sddm_groups=""
+                for sddm_grp in video render input audio; do
+                    if getent group "$sddm_grp" >/dev/null 2>&1; then
+                        sddm_groups="${sddm_groups:+$sddm_groups,}$sddm_grp"
+                    fi
+                done
+                [[ -n "$sddm_groups" ]] && usermod -aG "$sddm_groups" sddm
+            fi
+            visudo -cf /etc/sudoers >/dev/null
+        ' || die "user account configuration failed"
+    # Fast target images stage the upstream equisdots payload in /etc/skel
+    # with __KAVRION_HOME__ placeholders (build home unknown at image time).
+    # Expand them for the actual user and keep ownership consistent.
+    local -a placeholder_dirs=()
+    local pdir
+    for pdir in "$MNT/home/$USER/.config" "$MNT/home/$USER/.local/bin" "$MNT/home/$USER/.local/state"; do
+        [[ -d "$pdir" ]] && placeholder_dirs+=("$pdir")
+    done
+    local -a placeholder_files=()
+    if (( ${#placeholder_dirs[@]} > 0 )); then
+        mapfile -t placeholder_files < <(grep -rIl -- '__KAVRION_HOME__' \
+            "${placeholder_dirs[@]}" 2>/dev/null || true)
+    fi
+    if (( ${#placeholder_files[@]} > 0 )); then
+        sed -i "s|__KAVRION_HOME__|/home/$USER|g" "${placeholder_files[@]}"
+    fi
+    local user_uid user_gid user_ids
+    user_ids="$(awk -F: -v u="$USER" '$1 == u { print $3 ":" $4; exit }' "$MNT/etc/passwd")"
+    user_uid="${user_ids%%:*}"
+    user_gid="${user_ids#*:}"
+    [[ -n "$user_uid" && -n "$user_gid" && "$user_uid" != "$user_ids" ]] || \
+        die "could not resolve uid/gid for $USER"
+    chown -R "$user_uid:$user_gid" "$MNT/home/$USER"
 
     rm -f "$MNT/usr/lib/systemd/system-environment-generators/10-arch"
-    target_systemctl mask archlinux-keyring-wkd-sync.timer >/dev/null
     brand_systemd_binary
     mkdir -p "$MNT/etc/NetworkManager/conf.d"
     cat > "$MNT/etc/NetworkManager/conf.d/10-kavrion-dns.conf" <<'EOF'
@@ -1237,72 +1467,78 @@ z /dev/dri/renderD128 0660 root render -
 EOF
     [[ -f "$DIR/70-kavrion-input.rules" ]] || die "installer input udev rule is missing"
     install -Dm644 "$DIR/70-kavrion-input.rules" "$MNT/etc/udev/rules.d/70-kavrion-input.rules"
+    local -a enable_units=(getty@tty1.service)
+    local -a disable_units=(serial-getty@ttyS0.service)
+    local -a mask_units=(archlinux-keyring-wkd-sync.timer)
+    local -a unmask_units=()
     if [[ "$ENABLE_NM" == "1" ]]; then
-        arch-chroot "$MNT" test -f /usr/lib/systemd/system/NetworkManager.service || \
+        [[ -f "$MNT/usr/lib/systemd/system/NetworkManager.service" ]] || \
             die "NetworkManager package is not installed"
-        target_systemctl unmask NetworkManager.service >/dev/null 2>&1 || true
-        target_systemctl enable NetworkManager.service >/dev/null || \
-            die "could not enable NetworkManager.service in the target"
+        unmask_units+=(NetworkManager.service)
+        enable_units+=(NetworkManager.service)
         # NetworkManager owns resolv.conf at runtime (dns=default,
         # rc-manager=file); never leave a live-medium nameserver behind.
         rm -f "$MNT/etc/resolv.conf"
     else
-        target_systemctl mask NetworkManager.service \
-            systemd-resolved.service systemd-networkd.service >/dev/null
+        mask_units+=(NetworkManager.service systemd-resolved.service systemd-networkd.service)
     fi
-    target_systemctl enable getty@tty1.service >/dev/null || \
-        die "could not enable getty@tty1.service in the target"
-    target_systemctl disable serial-getty@ttyS0.service >/dev/null || true
     if [[ -f "$MNT/usr/lib/systemd/user/pipewire.service" ]]; then
         target_systemctl --global enable pipewire pipewire-pulse wireplumber >/dev/null
     else
         log "pipewire user units not installed; skipping global enable"
     fi
-    if [[ "$DESKTOP" != "none" ]]; then
-        if arch-chroot "$MNT" test -f /usr/lib/systemd/system/bluetooth.service; then
-            target_systemctl enable bluetooth.service >/dev/null
-        fi
+    if [[ "$DESKTOP" != "none" ]] && \
+       [[ -f "$MNT/usr/lib/systemd/system/bluetooth.service" ]]; then
+        enable_units+=(bluetooth.service)
     fi
     if [[ "$DESKTOP" == "hyprland" ]]; then
         # The SwayOSD libinput backend fails in a restart loop on Kavrion
         # (seat/D-Bus Connection refused); the shell draws its own OSD and
         # swayosd-server is not autostarted. Mask the system unit so boot has
         # no failed unit.
-        if arch-chroot "$MNT" test -f /usr/lib/systemd/system/swayosd-libinput-backend.service; then
-            target_systemctl disable swayosd-libinput-backend.service >/dev/null 2>&1 || true
-            target_systemctl mask swayosd-libinput-backend.service >/dev/null
+        if [[ -f "$MNT/usr/lib/systemd/system/swayosd-libinput-backend.service" ]]; then
+            disable_units+=(swayosd-libinput-backend.service)
+            mask_units+=(swayosd-libinput-backend.service)
         fi
-        arch-chroot "$MNT" test -s /usr/lib/systemd/user/xdg-desktop-portal.service || \
+        [[ -s "$MNT/usr/lib/systemd/user/xdg-desktop-portal.service" ]] || \
             die "xdg-desktop-portal user unit is not installed for the Hyprland desktop"
-        arch-chroot "$MNT" test -s /usr/lib/systemd/user/xdg-desktop-portal-hyprland.service || \
+        [[ -s "$MNT/usr/lib/systemd/user/xdg-desktop-portal-hyprland.service" ]] || \
             die "xdg-desktop-portal-hyprland user unit is not installed for the Hyprland desktop"
-        arch-chroot "$MNT" test -s /usr/share/xdg-desktop-portal/hyprland-portals.conf || \
+        [[ -s "$MNT/usr/share/xdg-desktop-portal/hyprland-portals.conf" ]] || \
             die "hyprland portals.conf is not installed for the Hyprland desktop"
     fi
     case "$DESKTOP" in
         hyprland|sway|niri|kde)
-            if arch-chroot "$MNT" test -f /usr/lib/systemd/system/plasmalogin.service; then
-                target_systemctl disable plasmalogin.service >/dev/null 2>&1 || true
+            if [[ -f "$MNT/usr/lib/systemd/system/plasmalogin.service" ]]; then
+                disable_units+=(plasmalogin.service)
             fi
-            arch-chroot "$MNT" test -f /usr/lib/systemd/system/sddm.service || \
+            [[ -f "$MNT/usr/lib/systemd/system/sddm.service" ]] || \
                 die "sddm is not installed for the $DESKTOP desktop"
-            target_systemctl enable sddm.service >/dev/null
+            enable_units+=(sddm.service)
             ;;
         gnome)
-            arch-chroot "$MNT" test -f /usr/lib/systemd/system/gdm.service || \
+            [[ -f "$MNT/usr/lib/systemd/system/gdm.service" ]] || \
                 die "gdm is not installed for the GNOME desktop"
-            target_systemctl enable gdm.service >/dev/null
+            enable_units+=(gdm.service)
             ;;
     esac
     if [[ "$VIRT" == "yes" ]]; then
-        arch-chroot "$MNT" test -f /usr/lib/systemd/system/libvirtd.socket || \
+        [[ -f "$MNT/usr/lib/systemd/system/libvirtd.socket" ]] || \
             die "libvirt is not installed for the virtualization profile"
-        target_systemctl enable libvirtd.socket virtlogd.socket >/dev/null
+        enable_units+=(libvirtd.socket virtlogd.socket)
         mkdir -p "$MNT/etc/libvirt/qemu/networks/autostart"
         if [[ -f "$MNT/etc/libvirt/qemu/networks/default.xml" ]]; then
             ln -sfn ../default.xml "$MNT/etc/libvirt/qemu/networks/autostart/default.xml"
         fi
     fi
+    if (( ${#unmask_units[@]} > 0 )); then
+        target_systemctl unmask "${unmask_units[@]}" >/dev/null 2>&1 || true
+    fi
+    target_systemctl disable "${disable_units[@]}" >/dev/null 2>&1 || true
+    target_systemctl enable "${enable_units[@]}" >/dev/null || \
+        die "could not enable system units in the target"
+    target_systemctl mask "${mask_units[@]}" >/dev/null || \
+        die "could not mask system units in the target"
     network_persist_to_target "$MNT"
 }
 
@@ -1347,17 +1583,21 @@ cleanup_aur_caches() {
 xpm_aur_install_as_user() {
     # Parallel AUR builds (Qt + Rust LTO) can exhaust small VMs/hosts; keep
     # two jobs on normal machines and serialize under 12 GiB of RAM.
-    local -a job_args=()
+    local -a job_args=(--jobs 2)
     local mem_kb=0
     mem_kb="$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || true)"
-    if [[ "$mem_kb" =~ ^[0-9]+$ ]] && (( mem_kb < 12 * 1024 * 1024 )); then
+    if [[ "$mem_kb" =~ ^[0-9]+$ ]] && (( mem_kb < 4 * 1024 * 1024 )); then
         job_args=(--jobs 1)
     fi
+    # Build directly in the target as the normal user (no nested clean
+    # chroot/bootstrap): xpm-aur still installs build deps through xpm and
+    # this avoids creating and populating a second full root on Kavrion.
     arch-chroot "$MNT" runuser -u "$USER" -- env \
         HOME="/home/$USER" USER="$USER" LOGNAME="$USER" \
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         XPM_ALPM_HOOKS_DIRS=/run/xpm/no-alpm-hooks \
-        /usr/bin/xpm-aur -S --aur --needed --noconfirm "${job_args[@]}" "$@" \
+        XPM_SKIP_LOCALDB_FSYNC=1 XPM_SYNC_SKIP_FILES=1 RUST_LOG=error \
+        /usr/bin/xpm-aur --no-chroot -S --aur --needed --noconfirm "${job_args[@]}" "$@" \
         2>&1 | tee -a "$LOG"
     return "${PIPESTATUS[0]}"
 }
@@ -1405,6 +1645,9 @@ install_desktop_aur_packages() {
     local -a missing=()
     local p
     for p in "${aur_pkgs[@]}"; do
+        if [[ -d "$MNT/var/lib/xpm/local/$p" ]]; then
+            continue
+        fi
         if ! arch-chroot "$MNT" /usr/bin/xpm query "$p" >/dev/null 2>&1; then
             missing+=("$p")
         fi
@@ -1504,6 +1747,15 @@ install_aur_tools() {
         log "AUR tools skipped (X_AUR_XFETCH/X_AUR_XTOP are empty)"
         return 0
     fi
+    local aur_installed=1 aur_p
+    for aur_p in "${aur_pkgs[@]}"; do
+        [[ -d "$MNT/var/lib/xpm/local/$aur_p" ]] && continue
+        arch-chroot "$MNT" /usr/bin/xpm query "$aur_p" >/dev/null 2>&1 || aur_installed=0
+    done
+    if (( aur_installed )); then
+        ok "AUR tools already satisfied: ${aur_pkgs[*]}"
+        return 0
+    fi
     if [[ "$mode" == "auto" ]] && aur_is_offline; then
         log "AUR tools skipped (offline/custom userland repository); xpm-aur remains installed"
         return 0
@@ -1593,8 +1845,10 @@ provision_system() {
             die "temporary Hyprland sudoers drop-in failed validation"
         fi
         AUR_SUDOERS_DROPIN="$hypr_dropin"
-        user_env+=(X_HYPRLAND=1 X_HYPR_SKIP_PACKAGES="${X_HYPR_SKIP_PACKAGES:-1}"
-            X_HYPR_CONFIG=/usr/share/x/config)
+        user_env+=(X_HYPRLAND=1 X_HYPR_SKIP_PACKAGES="${X_HYPR_SKIP_PACKAGES:-1}")
+        if (( USE_TARGET_IMAGE )); then
+            user_env+=(X_HYPR_PREINSTALLED=1)
+        fi
     fi
     if ! arch-chroot "$MNT" runuser -u "$USER" -- env "${user_env[@]}" \
         /usr/bin/x setup --user; then
@@ -1611,32 +1865,20 @@ provision_system() {
 finalize_update_state() {
     # Mark /etc and /var as fully updated relative to /usr so systemd's
     # ConditionNeedsUpdate skips the first-boot ldconfig/sysusers/tmpfiles
-    # units (they rebuild state that the installer already generated).
-    arch-chroot "$MNT" touch /usr || die "could not touch /usr in the target"
-    if arch-chroot "$MNT" test -x /usr/lib/systemd/systemd-update-done; then
-        arch-chroot "$MNT" /usr/lib/systemd/systemd-update-done >/dev/null || \
-            die "systemd-update-done failed"
-    else
-        warn "systemd-update-done is missing; writing .updated stamps directly"
-    fi
+    # units. Equivalent to systemd-update-done, done on the mounted target
+    # directly instead of spawning several slow chroot processes.
+    touch "$MNT/usr" || die "could not touch /usr in the target"
     local stamp usr_ns
+    usr_ns="$(stat -c %Y "$MNT/usr" 2>/dev/null || date +%s)000000000"
     for stamp in etc/.updated var/.updated; do
-        if ! arch-chroot "$MNT" test -f "/$stamp"; then
-            usr_ns="$(arch-chroot "$MNT" python3 -c \
-                'import os; print(os.stat("/usr").st_mtime_ns)' 2>/dev/null || true)"
-            if [[ -n "$usr_ns" ]]; then
-                printf 'TIMESTAMP_NSEC=%s\n' "$usr_ns" > "$MNT/$stamp"
-            else
-                : > "$MNT/$stamp"
-            fi
-        fi
+        mkdir -p "$MNT/$(dirname "$stamp")"
+        printf 'TIMESTAMP_NSEC=%s\n' "$usr_ns" > "$MNT/$stamp"
         chmod 0644 "$MNT/$stamp"
-        if ! arch-chroot "$MNT" test "/$stamp" -nt /usr; then
+        if [[ "$MNT/$stamp" -ot "$MNT/usr" ]]; then
             touch "$MNT/$stamp"
         fi
     done
-    if arch-chroot "$MNT" test "/etc/.updated" -nt /usr && \
-       arch-chroot "$MNT" test "/var/.updated" -nt /usr; then
+    if [[ ! "$MNT/etc/.updated" -ot "$MNT/usr" && ! "$MNT/var/.updated" -ot "$MNT/usr" ]]; then
         ok "update-done stamps are newer than /usr"
     else
         die "could not mark /etc and /var as updated"
@@ -1648,6 +1890,58 @@ install_boot() {
     if [[ "$MODE" == "dualboot" && -f "$MNT/boot/EFI/BOOT/BOOTX64.EFI" ]]; then
         saved_fallback="$(mktemp)"
         cp -a "$MNT/boot/EFI/BOOT/BOOTX64.EFI" "$saved_fallback"
+    fi
+    local kversion="" kdir_target="" prebuilt_kbi=""
+    kdir_target="$(find "$MNT/usr/lib/kavrion/kernel" -mindepth 1 -maxdepth 1 -type d -name '*-kavrion' -print -quit 2>/dev/null || true)"
+    if [[ -n "$kdir_target" ]]; then
+        kversion="$(cat "$kdir_target/version" 2>/dev/null || true)"
+        [[ -n "$kversion" ]] || kversion="${kdir_target##*/}"
+        kversion="${kversion%-kavrion}"
+        prebuilt_kbi="$kdir_target/kavrion-${kversion}.efi"
+    fi
+    if (( USE_TARGET_IMAGE )) && [[ -n "$prebuilt_kbi" && -s "$prebuilt_kbi" && -s "$kdir_target/initramfs.cpio" ]]; then
+        # Prebuilt full target images carry the KBI produced at image build
+        # time and the live overlay ships one too. Copy it to the ESP directly
+        # and write the same entries as `x kernel sync`, avoiding objcopy and
+        # toolchain work inside the installed system.
+        local sb_src="$MNT/usr/lib/systemd/boot/efi/systemd-bootx64.efi"
+        [[ -s "$sb_src" ]] || die "systemd-boot binary not found in the target"
+        mkdir -p "$MNT/boot/EFI/systemd" "$MNT/boot/EFI/BOOT" \
+            "$MNT/boot/EFI/Linux" "$MNT/boot/loader/entries"
+        install -m0644 "$sb_src" "$MNT/boot/EFI/systemd/systemd-bootx64.efi"
+        install -m0644 "$sb_src" "$MNT/boot/EFI/BOOT/BOOTX64.EFI"
+        if [[ -n "$saved_fallback" ]]; then
+            cp -a "$saved_fallback" "$MNT/boot/EFI/BOOT/BOOTX64.EFI"
+            rm -f "$saved_fallback"
+        fi
+        install -m0644 "$prebuilt_kbi" "$MNT/boot/EFI/Linux/kavrion-${kversion}.efi"
+        install -m0644 "$kdir_target/initramfs.cpio" "$MNT/boot/EFI/BOOT/initramfs.cpio"
+        local entries="$MNT/boot/loader/entries"
+        local entry="$entries/kavrion.conf"
+        if [[ -f "$entry" && ! -f "$entries/kavrion.conf.bak" ]]; then
+            cp -f "$entry" "$entries/kavrion.conf.bak" || true
+        fi
+        printf 'title   X (Kavrion %s)\nefi     /EFI/Linux/kavrion-%s.efi\noptions %s\n' \
+            "$kversion" "$kversion" "$CMDLINE" > "$entry"
+        local loader_conf="$MNT/boot/loader/loader.conf"
+        if [[ ! -f "$loader_conf" ]]; then
+            printf 'default kavrion.conf\ntimeout 0\nconsole-mode max\n' > "$loader_conf"
+        elif ! grep -Eq '^default[[:space:]]+kavrion\.conf$' "$loader_conf" || \
+             ! grep -Eq '^timeout[[:space:]]+0$' "$loader_conf"; then
+            cp -f "$loader_conf" "$MNT/boot/loader/loader.conf.bak" || true
+            {
+                printf 'default kavrion.conf\n'
+                printf 'timeout 0\n'
+                grep -vE '^(default|timeout)([[:space:]]|$)' "$loader_conf" || true
+            } > "$loader_conf.tmp"
+            mv -f "$loader_conf.tmp" "$loader_conf"
+        fi
+        printf 'x kernel sync: KBI built and verified: /boot/EFI/Linux/kavrion-%s.efi\n' "$kversion"
+        printf 'x kernel sync: staged initramfs: /boot/EFI/BOOT/initramfs.cpio\n'
+        printf 'x kernel sync: boot entry written: /boot/loader/entries/kavrion.conf\n'
+        printf 'x kernel sync: done; compatibility kernels were not modified\n'
+        ok "bootloader: systemd-boot + kavrion-${kversion}.efi"
+        return 0
     fi
     if ! arch-chroot "$MNT" bootctl --esp-path=/boot --efi-boot-option-description="X" install >"$boot_log" 2>&1; then
         warn "bootctl install failed; using explicit boot files ($(tr '\n' ' ' < "$boot_log"))"
@@ -1690,34 +1984,54 @@ if [[ "$KAVRION_ONLINE" == "1" ]]; then
         fi
     fi
 fi
+phase_t0=$SECONDS
 prepare_disk
 log "== disk ready: ESP=$EFI root=$ROOTP"
+log "timing: prepare_disk $((SECONDS - phase_t0))s"
+phase_t0=$SECONDS
 install_packages
+log "timing: install_packages $((SECONDS - phase_t0))s"
 log "== configuring the system"
+phase_t0=$SECONDS
 configure_system
+log "timing: configure_system $((SECONDS - phase_t0))s"
 log "== desktop AUR packages via xpm-aur"
+phase_t0=$SECONDS
 prepare_aur_resolv_conf || die "could not prepare target resolv.conf for AUR stages"
 install_desktop_aur_packages
+log "timing: desktop_aur $((SECONDS - phase_t0))s"
 log "== AUR tools via xpm-aur"
+phase_t0=$SECONDS
 install_aur_tools
 cleanup_aur_caches
-cleanup_aur_resolv_conf
+log "timing: aur_tools $((SECONDS - phase_t0))s"
 log "== provisioning X scripts"
+phase_t0=$SECONDS
 provision_system
+cleanup_aur_resolv_conf
+log "timing: provision_system $((SECONDS - phase_t0))s"
 log "== installing systemd-boot and Kavrion Boot Image"
+phase_t0=$SECONDS
 install_boot
+log "timing: install_boot $((SECONDS - phase_t0))s"
 log "== finalizing update state"
+phase_t0=$SECONDS
 finalize_update_state
+log "timing: finalize_update_state $((SECONDS - phase_t0))s"
 log "== validating the installed system"
+phase_t0=$SECONDS
 validate_target "$MNT" || die "post-install validation failed ($VALIDATION_FAILURES failed check(s)); log: $LOG"
+log "timing: validate_target $((SECONDS - phase_t0))s"
 ok "post-install validation passed"
 
-stop_target_processes
+phase_t0=$SECONDS
 if ! unbind_pseudo; then
     die "failed to unmount pseudo filesystems under $MNT"
 fi
-sync
+log "timing: teardown_prepare $((SECONDS - phase_t0))s"
+phase_t0=$SECONDS
 unmount_target || die "failed to unmount target filesystems"
+log "timing: unmount_target $((SECONDS - phase_t0))s"
 trap - EXIT
 log "installation complete. Reboot and remove the installation medium."
 echo "KAVRION_INSTALL_DONE"

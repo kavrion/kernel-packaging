@@ -24,11 +24,6 @@ bash -n iso/profiledef.sh
 bash -n scripts/bin/x
 for f in scripts/bin/x-*.sh scripts/install/*.sh scripts/install/helpers/*.sh \
          scripts/tools/hyprland-install.sh \
-         scripts/config/equisdots/hyprland/scripts/init.sh \
-         scripts/config/equisdots/hyprland/scripts/glass-sync.sh \
-         scripts/config/equisdots/hyprland/scripts/quickshell-start.sh \
-         scripts/config/equisdots/dots/scripts/install-xwww.sh \
-         scripts/config/equisdots/hyprland/scripts/volume_listener.sh \
          installer/*.sh installer/xinstall iso/airootfs/root/.automated_script.sh; do
   bash -n "$f"
 done
@@ -83,13 +78,18 @@ else
   echo "cc/cpio not found; skipped initramfs build" >&2
 fi
 
-echo "== hyprland config defaults =="
-if command -v lua5.5 >/dev/null 2>&1; then
-  lua5.5 tests/hypr-software-defaults-test.lua
-  ( cd scripts/config/equisdots/hyprland && lua5.5 tests/settings_version_gate_test.lua )
-else
-  echo "lua5.5 not found; skipped hyprland Lua config tests" >&2
+echo "== hyprland upstream-only guards =="
+if [[ -e scripts/config/equisdots || -e scripts/config ]]; then
+  echo "vendorized equisdots/config snapshot must not be present" >&2
+  exit 1
 fi
+grep -Fq 'UPSTREAM_URL="https://github.com/equisdots/dots.git"' scripts/tools/hyprland-install.sh
+grep -Fq 'X_HYPR_REF="${X_HYPR_REF:-main}"' scripts/tools/hyprland-install.sh
+grep -Fq 'bash "$DOTS_BIN" install' scripts/tools/hyprland-install.sh
+grep -Fq 'user-input.lua' scripts/install/user-seed.sh
+grep -Fq 'xwayland = {' scripts/install/user-seed.sh
+grep -Fq 'QT_QUICK_BACKEND=software' scripts/install/user-seed.sh
+grep -Fq 'prefetch_equisdots_repos' scripts/tools/hyprland-install.sh
 
 echo "== policy schema =="
 python3 tests/check-policy.py
@@ -120,8 +120,6 @@ if command -v shellcheck >/dev/null 2>&1; then
     scripts/bin/x scripts/bin/x-*.sh scripts/install/*.sh \
     scripts/install/helpers/*.sh tools/build-packages.sh tests/*.sh \
     scripts/tools/hyprland-install.sh \
-    scripts/config/equisdots/dots/scripts/install-xwww.sh \
-    scripts/config/equisdots/hyprland/scripts/volume_listener.sh \
     kavrion-kernel-sync initramfs/build.sh sb-sign.sh iso/build-iso.sh
 else
   echo "shellcheck not found; skipped shellcheck" >&2

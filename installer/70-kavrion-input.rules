@@ -9,5 +9,8 @@ ACTION=="remove", GOTO="kavrion_input_end"
 SUBSYSTEM=="input", KERNEL=="event[0-9]*", ENV{ID_INPUT}=="", ENV{ID_INPUT}="1"
 SUBSYSTEM=="input", KERNEL=="event[0-9]*", ENV{ID_SEAT}=="", ENV{ID_SEAT}="seat0"
 SUBSYSTEM=="input", KERNEL=="event[0-9]*", TAG+="uaccess", TAG+="seat"
+# Kavrion has no POSIX ACL support, so logind uaccess cannot grant device
+# access. Set static evdev permissions for the input group (sddm, x, ...).
+SUBSYSTEM=="input", KERNEL=="event[0-9]*", GROUP="input", MODE="0660"
 LABEL="kavrion_input_end"
 SUBSYSTEM=="input", KERNEL=="input", ENV{ID_SEAT}=="", ENV{ID_SEAT}="seat0", TAG+="seat"

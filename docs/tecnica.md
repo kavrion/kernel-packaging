@@ -155,7 +155,11 @@ y ausencia de la ruta fuente en `init`. Flujo:
 El stub UEFI lee `LoadOptions` de `LoadedImage`, acepta UTF-16LE de UEFI o
 bytes ASCII, lo limita a 512 bytes, lo copia al heap estático antes de
 `ExitBootServices` y lo entrega en `BootInfo.cmdline`; `kernel/src/init.rs`
-lo publica en `/proc/cmdline`.
+lo publica en `/proc/cmdline`. `cargo xtask uefi` compila el stub con
+`--features uefi,abi-linux` (perfil Arch-compat: `kernel-services` + `abi-linux`
++ `kernel`); el `kernel` por defecto es native-only y el paquete opcional
+`kavrion-abi-linux` (manifiesto `abi-linux.toml` + `PKGBUILD`) vive en
+`repos/abi-linux`.
 
 ### 2.3 Build
 
@@ -316,7 +320,7 @@ initramfs, KBI e instalador.
 
 ### 4.2 Secure Boot en QEMU (verificado 2026-12-15)
 
-- `repos/kernel-tests/qemu/secureboot-smoke.py [ESP]` genera claves
+- `repos/tests/qemu/secureboot-smoke.py [ESP]` genera claves
   desechables PK/KEK/db, crea un `OVMF_VARS` propio con
   `virt-fw-vars --set-pk ... --add-kek ... --add-db ... --sb` a partir de
   `OVMF_VARS.4m.fd`, y arranca con `OVMF_CODE.secboot.4m.fd`.
@@ -335,7 +339,7 @@ initramfs, KBI e instalador.
 - El kernel implementa ACPI `TPM2`, CRB por polling, `GetCapability`,
   `PCR_Read`/`PCR_Extend` SHA-256 en PCR 16, `/dev/tpm0` (`10:224`) y
   `/sys/class/tpm/tpm0` (`dev=10:224`, `tpm_version_major=2`).
-- `repos/kernel-tests/qemu/tpm-smoke.py [ESP]` arranca con `swtpm` y
+- `repos/tests/qemu/tpm-smoke.py [ESP]` arranca con `swtpm` y
   `tpm-crb`, verifica que el arranque no regresa, comprueba la tabla ACPI
   `TPM2` CRB (`revision=4`, `control_address=0xfed40040`, `start_method=7`),
   la actividad TPM2 de OVMF/de `swtpm` (incluido `PCR_Extend`) y la presencia
@@ -510,7 +514,7 @@ con el directorio del kernel y con la metadata que consume `x`.
   `616997ff3358909a37fbee90251b6f1ecc8ce667f5e96a9510e171d2924cb665`),
   reproducible bit a bit con `SOURCE_DATE_EPOCH=1797724800` en dos builds con
   workdirs limpios (`out/kavrion-live-final66/`). Libvirt real con
-  `repos/kernel-tests/qemu/libvirt-live-smoke.py --phase all`: `live`, `auto`
+  `repos/tests/qemu/libvirt-live-smoke.py --phase all`: `live`, `auto`
   core (`X_AUR_TOOLS=0`) e `installed` verdes en 13 min 25 s (autoinstalación
   core ~12 min 20 s), `KAVRION_INSTALL_DONE`, `post-install validation passed`;
   arranque instalado con `kavrion-init: root mounted /dev/vda2

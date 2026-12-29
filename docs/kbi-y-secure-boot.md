@@ -46,7 +46,7 @@ puede generar un juego de laboratorio:
 
 ```bash
 # Genera pk/kek/db (.key y .crt autofirmados RSA-2048) en un directorio local.
-repos/kernel-packaging/sb-sign.sh keygen --dir cache/sb/keys
+repos/packaging/sb-sign.sh keygen --dir cache/sb/keys
 ```
 
 - `keygen` crea el directorio con modo `0700` y las claves privadas con `0600`.
@@ -66,16 +66,16 @@ repos/kernel-packaging/sb-sign.sh keygen --dir cache/sb/keys
 
 ```bash
 # Firma a un fichero nuevo y verifica el resultado con sbverify.
-repos/kernel-packaging/sb-sign.sh sign \
+repos/packaging/sb-sign.sh sign \
   --key cache/sb/keys/db.key --cert cache/sb/keys/db.crt \
   --output cache/sb/BOOTX64.signed.efi esp/EFI/BOOT/BOOTX64.EFI
 
 # Verificación independiente; sale con != 0 si la firma no valida.
-repos/kernel-packaging/sb-sign.sh verify \
+repos/packaging/sb-sign.sh verify \
   --cert cache/sb/keys/db.crt cache/sb/BOOTX64.signed.efi
 
 # Reemplazo atómico, solo con opt-in explícito.
-repos/kernel-packaging/sb-sign.sh sign \
+repos/packaging/sb-sign.sh sign \
   --key cache/sb/keys/db.key --cert cache/sb/keys/db.crt \
   --in-place esp/EFI/BOOT/BOOTX64.EFI
 ```
@@ -93,7 +93,7 @@ repos/kernel-packaging/sb-sign.sh sign \
   `/etc/kernel/secure-boot/db.{key,crt}`).
 
 Para firmar un KBI se construye primero el PE con la sección embebida
-(`repos/kernel-tests/qemu/build-kbi.sh` o `x kernel sync`) y se firma el
+(`repos/tests/qemu/build-kbi.sh` o `x kernel sync`) y se firma el
 fichero resultante completo con `--output`; el initramfs embebido queda dentro
 de la imagen firmada.
 
@@ -195,7 +195,7 @@ Secure Boot en hardware real sigue pendiente de la fase física.
 ## 5. Smoke de Secure Boot en QEMU
 
 ```bash
-python3 repos/kernel-tests/qemu/secureboot-smoke.py esp
+python3 repos/tests/qemu/secureboot-smoke.py esp
 ```
 
 El script:
@@ -228,7 +228,7 @@ comprobación fallida sale con 1. Variables útiles: `OVMF_CODE`, `OVMF_VARS`,
 
 ## 6. TPM 2.0 y alcance restante
 
-- `repos/kernel-tests/qemu/tpm-smoke.py esp` arranca la ESP con `swtpm` y
+- `repos/tests/qemu/tpm-smoke.py esp` arranca la ESP con `swtpm` y
   `tpm-crb`, verifica que no hay regresión de arranque y comprueba la tabla
   ACPI `TPM2` extraída de la memoria física del guest por QMP (`revision=4`,
   `platform_class=0`, `control_address=0xfed40040`, `start_method=7` CRB, área

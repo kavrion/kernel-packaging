@@ -175,7 +175,7 @@ no se compila con `cargo` y no contiene código de kernel.
   `verify`; firma con `sbsign`, verifica con `sbverify`, exige `--output` o
   `--in-place` explícito y no modifica la entrada sin permiso.
 - Secure Boot en QEMU con claves propias verificado el 2026-12-15 mediante
-  `repos/kernel-tests/qemu/secureboot-smoke.py`: rechazo de la imagen sin
+  `repos/tests/qemu/secureboot-smoke.py`: rechazo de la imagen sin
   firmar y arranque del PE firmado y del KBI firmado (initramfs embebido).
 - TPM2: el kernel implementa ACPI `TPM2`, CRB por polling, PCR 16 SHA-256,
   `/dev/tpm0` y `/sys/class/tpm/tpm0`; `tpm-smoke.py` verifica firmware con
@@ -320,13 +320,13 @@ UEFI/Secure Boot/TPM 2.0 pendiente.
 
 ## Documentos relacionados
 
-- [`kernel-tools/docs/README.md`](../../kernel-tools/docs/README.md): `xtask`
+- [`kernel-tools/docs/README.md`](../../tools/docs/README.md): `xtask`
   que produce el PE y la ESP de staging.
 - [`kernel/docs/README.md`](../../kernel/docs/README.md): kernel que se
   empaqueta y contrato de arranque.
-- [`kernel-boot/docs/README.md`](../../kernel-boot/docs/README.md): `BootInfo`
+- [`kernel-boot/docs/README.md`](../../boot/docs/README.md): `BootInfo`
   y versión del protocolo de arranque.
-- [`kernel-tests/docs/README.md`](../../kernel-tests/docs/README.md): smokes de
+- [`kernel-tests/docs/README.md`](../../tests/docs/README.md): smokes de
   arranque y matriz QEMU/OVMF.
 - `kernel-meta/docs/24-abi-modulos-kavrion.md` y
   `kernel-meta/docs/25-kavrion-kernel-policy.md`: diseño KMA y política.

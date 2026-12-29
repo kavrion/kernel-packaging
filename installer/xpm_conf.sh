@@ -14,7 +14,6 @@ kavrion_arch_mirrors() {
     local -a mirrors=(
         "$first"
         "https://fastly.mirror.pkgbuild.com/\$repo/os/\$arch"
-        "https://mirror.rackspace.com/archlinux/\$repo/os/\$arch"
     )
     local -A seen=()
     for mirror in "${mirrors[@]}"; do
@@ -43,10 +42,12 @@ kavrion_arch_mirrors_toml() {
 #                  otherwise official Arch core/extra/multilib mirrors are used
 kavrion_write_xpm_conf() {
     local file="$1" root="$2" repo_url="$3" arch_repo_url="${4:-}"
+    local cache_dir_override="${5:-}"
     local prefix="${root%/}"
     [[ "$prefix" == "/" ]] && prefix=""
     local db_path="$prefix/var/lib/xpm"
     local cache_dir="$prefix/var/cache/xpm/pkg"
+    [[ -n "$cache_dir_override" ]] && cache_dir="$cache_dir_override"
     local log_file="$prefix/var/log/xpm.log"
     local gpg_dir="$prefix/etc/xpm/gnupg"
     local arch_keyring_dir="$prefix/etc/pacman.d/gnupg"
@@ -82,7 +83,7 @@ kavrion_write_xpm_conf() {
         printf 'architecture = "x86_64"\n'
         printf 'color = false\n'
         printf 'check_space = true\n'
-        printf 'parallel_downloads = 32\n'
+        printf 'parallel_downloads = 15\n'
 
         if [[ -n "$repo_url" ]]; then
             printf '\n[[repo]]\n'

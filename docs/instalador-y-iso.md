@@ -239,7 +239,9 @@ local: `scripts/build-iso-online.sh` construye `xpm`/`xpkg`/`xpm-aur` y el
 kernel, y el medio copia directamente kernel, política, scripts, instalador y
 binarios (ver §7). El script legado realiza:
 
-1. `cargo xtask uefi --release --offline` y `initramfs/build.sh`.
+1. `cargo xtask uefi --release --offline` (perfil Arch-compat:
+   `--features uefi,abi-linux`, compila `kernel-services` + `abi-linux` +
+   `kernel`) y `initramfs/build.sh`.
 2. Prepara `artifacts/` (`kernel.efi`, `initramfs.cpio`, `version`, `abi`,
    `arch`, `module-abi`, `pkgbase`).
 3. `xpkg kavrion kernel --artifacts ... --outdir ... --release <pkgrel>`.

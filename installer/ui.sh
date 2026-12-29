@@ -71,10 +71,22 @@ select_one() {
 
 confirm_yes() {
     local prompt="$1" default="${2:-n}"
-    local dflag
     if have_gum; then
-        [[ "$default" == "y" ]] && dflag="--default=true" || dflag="--default=false"
-        gum confirm $dflag "$prompt"
+        # Use the same arrow-driven chooser as select_one: gum confirm hides
+        # the focused choice on some consoles, which made users accidentally
+        # accept destructive/optional defaults.
+        local -a items
+        local value=""
+        if [[ "$default" == "y" ]]; then
+            items=("Yes (recommended)" "No")
+        else
+            items=("No (recommended)" "Yes")
+        fi
+        if ! value="$(printf '%s\n' "${items[@]}" | gum choose --header "$prompt")"; then
+            printf 'configurator: selection cancelled: %s\n' "$prompt" >&2
+            return 1
+        fi
+        [[ "$value" == Yes* ]]
     else
         local resp label
         if [[ "$default" == "y" ]]; then

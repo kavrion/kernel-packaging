@@ -22,10 +22,13 @@ else
 fi
 
 if [[ "${X_HYPRLAND:-0}" == "1" ]]; then
-    log "user: deploying the Hyprland/equisdots desktop"
-    run_as_user env X_HYPR_CONFIG="${X_HYPR_CONFIG:-/usr/share/x/config}" \
-        X_HYPR_SKIP_PACKAGES="${X_HYPR_SKIP_PACKAGES:-1}" \
-        bash "$X_ROOT/tools/hyprland-install.sh"
+    if [[ "${X_HYPR_PREINSTALLED:-0}" == "1" ]]; then
+        log "user: Hyprland/equisdots preinstalled from the full image; skipping upstream fetch"
+    else
+        log "user: deploying the upstream Hyprland/equisdots desktop"
+        run_as_user env X_HYPR_SKIP_PACKAGES="${X_HYPR_SKIP_PACKAGES:-1}" \
+            bash "$X_ROOT/tools/hyprland-install.sh"
+    fi
 fi
 
 # Optional desktop layer (installed separately, never hardcoded): a package or
