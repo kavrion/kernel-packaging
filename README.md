@@ -1,12 +1,18 @@
 # packaging
 
 
-> **Estado 2026-12-29:** todos los repositorios están commiteados y mergeados a
-> `main`/`dev`, con árbol limpio. Validación vigente: workspace con 3006 tests,
-> `fmt`/`clippy`/UEFI OK y `repos/packaging/tests/run.sh` OK. En esta oleada no
-> se re-ejecutaron builds de ISO, `mkxiso/tests/test.sh`, `xpm`/`xpkg`/`xpm-aur`
-> ni smokes QEMU/libvirt; la última pasada histórica de `mkxiso` dio 785/786
-> (fallo preexistente del caso 629).
+> **Estado 2026-12-29 (corte de extracción/neutralización):** cambios
+> commiteados y pusheados a `dev` (sin merge a `main`) en `abi-linux`, `core`, `drivers`, `fs`, `gfx`, `net`,
+> `services` y `tests`, además de la documentación actualizada. Validación
+> vigente: workspace con 3067 tests (0 failed, 1 ignored), `fmt`/`clippy`
+> (workspace all-targets, bare-metal default/`abi-linux` y UEFI
+> `--features uefi,abi-linux`) OK, builds native-only y UEFI release OK,
+> `cargo tree -p kernel` default sin `abi-linux`, `repos/packaging/tests/run.sh`
+> OK y `repos/tests/userland/build.sh` gateado (default rc=2; explícito
+> `KAVRION_ABI=linux` OK). En esta oleada no se re-ejecutaron
+> QEMU/libvirt/E2E, builds de ISO, `xtask image`, `mkxiso`, `xpm`/`xpkg`/
+> `xpm-aur`; la última pasada histórica de `mkxiso` dio 785/786 (fallo
+> preexistente del caso 629).
 
 > **Histórico 2026-12-25 (última ISO construida):** están integradas las
 > correcciones de teclado PS/2/VGA, SMP con 10-16 vCPU, `O_NONBLOCK` de consola
@@ -102,10 +108,14 @@ reproducible bit a bit con `SOURCE_DATE_EPOCH=1797724800` en
 `quiet`.
 
 Validación vigente (2026-12-29): `repos/packaging/tests/run.sh` OK; en el
-workspace pasan los 3006 tests y `fmt`/`clippy`/UEFI. No se re-ejecutaron
-builds de ISO, `mkxiso`, `xpm`/`xpkg`/`xpm-aur` ni smokes QEMU/libvirt en esta
-oleada; la última pasada histórica de `mkxiso` dio 785/786 (fallo preexistente
-del caso 629). Histórico 2026-12-25: `tests/run.sh` OK (252 checks `ok -`,
+workspace pasan los 3067 tests (0 failed, 1 ignored), `fmt`/`clippy` (workspace
+all-targets, bare-metal default/`abi-linux` y UEFI `--features uefi,abi-linux`)
+y builds native-only/UEFI release OK, `cargo tree -p kernel` default sin
+`abi-linux`, y `repos/tests/userland/build.sh` está gateado (default rc=2;
+explícito `KAVRION_ABI=linux` OK). No se re-ejecutaron QEMU/libvirt/E2E, builds
+de ISO, `xtask image`, `mkxiso`, `xpm`/`xpkg`/`xpm-aur` en esta oleada; la
+última pasada histórica de `mkxiso` dio 785/786 (fallo preexistente del caso
+629). Histórico 2026-12-25: `tests/run.sh` OK (252 checks `ok -`,
 shellcheck y guards), `mkxiso` 786/786, `xpm` 564, `xpkg` 335, `xpm-aur` 83;
 libvirt `--phase all` (`live`, `auto` core con `X_AUR_TOOLS=0` e `installed`)
 verde en 13 min 25 s, `KAVRION_INSTALL_DONE`, `post-install validation passed`,

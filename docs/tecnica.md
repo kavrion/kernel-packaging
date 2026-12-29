@@ -1,11 +1,17 @@
 # packaging — documentación técnica
 
 
-> **Estado 2026-12-29:** repos commiteados/mergeados a `main`/`dev`, árbol
-> limpio; workspace 3006 tests con `fmt`/`clippy`/UEFI OK y
-> `repos/packaging/tests/run.sh` OK. Sin re-ejecutar ISO/`mkxiso`/`xpm`/`xpkg`/
-> `xpm-aur`/smokes QEMU en esta oleada; última pasada histórica de `mkxiso`:
-> 785/786 (caso 629 preexistente).
+> **Estado 2026-12-29 (corte de extracción/neutralización):** cambios
+> commiteados y pusheados a `dev` (sin merge a `main`) en `abi-linux`, `core`, `drivers`, `fs`, `gfx`, `net`,
+> `services` y `tests`, además de la documentación actualizada; workspace con
+> 3067 tests (0 failed, 1 ignored), `fmt`/`clippy` (workspace all-targets,
+> bare-metal default/`abi-linux` y UEFI `--features uefi,abi-linux`) OK, builds
+> native-only y UEFI release OK, `cargo tree -p kernel` default sin
+> `abi-linux`, `repos/packaging/tests/run.sh` OK y
+> `repos/tests/userland/build.sh` gateado (default rc=2; explícito
+> `KAVRION_ABI=linux` OK). Sin re-ejecutar QEMU/libvirt/E2E, ISO/`xtask image`/
+> `mkxiso`/`xpm`/`xpkg`/`xpm-aur` en esta oleada; última pasada histórica de
+> `mkxiso`: 785/786 (caso 629 preexistente).
 >
 > **Histórico 2026-12-25 (última ISO construida):** `final69`
 > (`out/kavrion-live-final69/kavrion-2026.12.20-x86_64.iso`, 871.362.560 bytes,
@@ -50,10 +56,14 @@ red `default` de libvirt en autostart y desmontaje limpio con reintentos
 el KBI antes de cambiar el default, conserva `current`/backup/fallback y
 soporta `--stage` offline; `x kernel rollback` y `x update` completan el ciclo.
 Validación vigente (2026-12-29): `repos/packaging/tests/run.sh` OK; en el
-workspace pasan los 3006 tests y `fmt`/`clippy`/UEFI OK. No se re-ejecutaron
-builds de ISO, `mkxiso/tests/test.sh`, `xpm`/`xpkg`/`xpm-aur` ni smokes
-QEMU/libvirt en esta oleada; la última pasada histórica de `mkxiso` dio 785/786
-(fallo preexistente del caso 629). Histórico 2026-12-25: `tests/run.sh` OK
+workspace pasan los 3067 tests (0 failed, 1 ignored), `fmt`/`clippy` (workspace
+all-targets, bare-metal default/`abi-linux` y UEFI `--features uefi,abi-linux`)
+y builds native-only/UEFI release OK, `cargo tree -p kernel` default sin
+`abi-linux`, y `repos/tests/userland/build.sh` está gateado (default rc=2;
+explícito `KAVRION_ABI=linux` OK). No se re-ejecutaron QEMU/libvirt/E2E, builds
+de ISO, `xtask image`, `mkxiso`, `xpm`/`xpkg`/`xpm-aur` en esta oleada; la
+última pasada histórica de `mkxiso` dio 785/786 (fallo preexistente del caso
+629). Histórico 2026-12-25: `tests/run.sh` OK
 (252 checks `ok -`, shellcheck y guards), `mkxiso` 786/786, `xpm` 564, `xpkg`
 335 y `xpm-aur` 83; última ISO construida reproducible
 (`out/kavrion-live-final69/kavrion-2026.12.20-x86_64.iso`, SHA-256
@@ -139,7 +149,10 @@ y ausencia de la ruta fuente en `init`. Flujo:
    nodos de caracteres (evita bloquearse en consola).
 3. Desmonta el montaje RO automático de `/mnt`, monta la raíz ext4 en RW y
    monta proc, sysfs, cgroup2, devtmpfs, devpts y tmpfs con datos explícitos:
-   `/dev/shm` con `mode=1777` y `/run` con `mode=0755`.
+   `/dev/shm` con `mode=1777` y `/run` con `mode=0755`. El servicio neutral
+   `tmpfs` usa por defecto `mode=0755`; el perfil Linux inyecta `mode=1777`
+   desde `abi-linux/src/dispatch/fs/mount.rs` cuando falta `mode=`, y `init`
+   pasa ambos modos explícitos para que `/run` no quede sticky world-writable.
 4. Copia `/etc/resolv.conf` desde el initramfs a `/mnt/etc/resolv.conf` antes
    del chroot/exec de systemd; si el archivo del initramfs no existe, no pisa
    el del sistema.
@@ -516,10 +529,12 @@ con el directorio del kernel y con la metadata que consume `x`.
   sin journal, desmontaje limpio, título sin Linux/Arch, keyrings, AUR/online
   y guardas de kernel/ISO legado); esquema, sha256, metadatos, guardas,
   `shellcheck -S warning` y `sb-sign-test.sh`. Validación vigente (2026-12-29):
-  `repos/packaging/tests/run.sh` OK; en el workspace pasan los 3006 tests y
-  `fmt`/`clippy`/UEFI OK; sin re-ejecutar `mkxiso`/`xpm`/`xpkg`/`xpm-aur`,
-  builds de ISO ni smokes QEMU/libvirt en la oleada. Histórico 2026-12-25:
-  OK (252 checks `ok -`, shellcheck y guards).
+  `repos/packaging/tests/run.sh` OK; en el workspace pasan los 3067 tests
+  (0 failed, 1 ignored), `fmt`/`clippy` host, bare-metal y UEFI OK, builds
+  native-only/UEFI release OK, `cargo tree` default sin `abi-linux` y
+  `repos/tests/userland/build.sh` gateado; sin re-ejecutar
+  QEMU/libvirt/E2E/ISO/`xtask image`/`mkxiso`/`xpm`/`xpkg`/`xpm-aur` en la
+  oleada. Histórico 2026-12-25: OK (252 checks `ok -`, shellcheck y guards).
 - Histórico 2026-12-25: `mkxiso` 786/786 (pasada posterior: 785/786, caso
   629), `xpm` 564, `xpkg` 335 y `xpm-aur` 83; última ISO `final69` (SHA-256
   `bb7c9166efcc76690623df12dda4ddad0a54dc50f8584d3664b7c623cb87e038`,

@@ -104,12 +104,17 @@ el hardware físico.
 
 Validación vigente (2026-12-29):
 
-- Repositorios commiteados y mergeados a `main`/`dev`, árbol limpio.
-- `repos/packaging/tests/run.sh` OK; en el workspace pasan los 3006 tests y
-  `fmt`/`clippy`/UEFI OK.
-- No se re-ejecutaron builds de ISO, `mkxiso/tests/test.sh`,
-  `xpm`/`xpkg`/`xpm-aur` ni smokes QEMU/libvirt en esta oleada; la última
-  pasada histórica de `mkxiso` dio 785/786 (fallo preexistente del caso 629).
+- Cambios commiteados y pusheados a `dev` (sin merge a `main`) en `abi-linux`, `core`, `drivers`, `fs`, `gfx`,
+  `net`, `services` y `tests` (corte de extracción/neutralización), además de
+  la documentación actualizada.
+- `repos/packaging/tests/run.sh` OK; en el workspace pasan los 3067 tests
+  (0 failed, 1 ignored), `fmt`/`clippy` host, bare-metal default/`abi-linux` y
+  UEFI OK, builds native-only/UEFI release OK, `cargo tree -p kernel` default
+  sin `abi-linux` y `repos/tests/userland/build.sh` gateado (default rc=2;
+  explícito `KAVRION_ABI=linux` OK).
+- No se re-ejecutaron QEMU/libvirt/E2E, builds de ISO, `xtask image`,
+  `mkxiso`, `xpm`/`xpkg`/`xpm-aur` en esta oleada; la última pasada histórica
+  de `mkxiso` dio 785/786 (fallo preexistente del caso 629).
 
 Validación histórica en libvirt real (2026-12-25):
 
