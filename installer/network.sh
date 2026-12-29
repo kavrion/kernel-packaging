@@ -5,7 +5,7 @@ network_online() {
     local url
     for url in \
         https://geo.mirror.pkgbuild.com/core/os/x86_64/core.db \
-        https://mirror.rackspace.com/archlinux/core/os/x86_64/core.db; do
+        https://fastly.mirror.pkgbuild.com/core/os/x86_64/core.db; do
         curl -fsSI --max-time 8 "$url" >/dev/null 2>&1 && return 0
         curl -fsS --max-time 8 -o /dev/null "$url" >/dev/null 2>&1 && return 0
     done

@@ -18,10 +18,13 @@ x_seed_home() {
     list="$(cd "$skel" && find . -mindepth 1 | sort)"
     printf '%s\n' "$list" | while IFS= read -r p; do
         [[ -z "$p" ]] && continue
-        if [[ -e "$home/$p" ]]; then
+        if [[ -e "$home/$p" || -L "$home/$p" ]]; then
             continue
         fi
-        if [[ -d "$skel/$p" ]]; then
+        if [[ -L "$skel/$p" ]]; then
+            mkdir -p "$(dirname "$home/$p")"
+            ln -s "$(readlink "$skel/$p")" "$home/$p"
+        elif [[ -d "$skel/$p" ]]; then
             mkdir -p "$home/$p"
         else
             install -D -m 644 "$skel/$p" "$home/$p"

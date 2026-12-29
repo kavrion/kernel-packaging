@@ -18,7 +18,11 @@
 Empaquetado del kernel Kavrion para X: recetas `kavrion-kernel` y
 `kavrion-kernel-policy`, initramfs oficial, CLI de aprovisionamiento
 `kavrion-scripts`, instalador `xinstall` y perfiles ISO. No es un crate: no
-tiene `Cargo.toml` y no se compila con `cargo`.
+tiene `Cargo.toml` y no se compila con `cargo`. Tras el refactor ABI
+(2026-12-28), `cargo xtask uefi` compila el perfil Arch-compat con
+`--features uefi,abi-linux` (`kernel-services` + `abi-linux` + `kernel`); el
+paquete opcional `kavrion-abi-linux` (manifiesto `abi-linux.toml` + `PKGBUILD`)
+vive en `repos/abi-linux` y el `kernel` por defecto es native-only.
 
 Estado: `kavrion-kernel` y `kavrion-kernel-policy` se empaquetan con `makepkg`
 y con `xpkg`; `tools/build-packages.sh` mantiene el modo **legado offline** con
@@ -107,14 +111,14 @@ KAVRION_ISO_PROFILE=mkxiso/profile-full bash scripts/build-iso-online.sh
 # Repositorio local firmado (modo legado offline, KAVRION_ONLINE=0):
 # La clave OpenPGP de producción queda fuera del repo.
 KAVRION_REPO_SIGN_KEY=ruta/clave-secreta.asc \
-  bash repos/kernel-packaging/tools/build-packages.sh
+  bash repos/packaging/tools/build-packages.sh
 # Sin KAVRION_REPO_SIGN_KEY el script avisa y genera un repo sin firmar, que
 # el instalador legado rechaza por defecto (KAVRION_REQUIRE_SIGNED_REPO=1 lo hace fatal).
 # xpm-aur se empaqueta desde XPM_AUR_BIN, repos/xpm-aur o
 # cache/xpm/xpm-aur/bin/xpm-aur (por defecto 0.1.4-7).
 
 # Kernel Arch package (makepkg):
-cd repos/kernel-packaging
+cd repos/packaging
 makepkg -f --nodeps --noconfirm
 
 # Comprobaciones locales (sin root, sin red, sin QEMU):
@@ -122,13 +126,13 @@ bash tests/run.sh
 
 # Instalador (en el live o con X_DRY=1 para ver el plan):
 xinstall
-X_DRY=1 X_INSTALL_JSON=/tmp/x-install.json bash repos/kernel-packaging/installer/install.sh
+X_DRY=1 X_INSTALL_JSON=/tmp/x-install.json bash repos/packaging/installer/install.sh
 
 # ISO legado (mkarchiso, requiere root/archiso):
-bash repos/kernel-packaging/iso/build-iso.sh
+bash repos/packaging/iso/build-iso.sh
 ```
 
-`dist` incluye `repos/kernel-packaging` y el resto de `repos/kernel*`, además
+`dist` incluye `repos/packaging` y el resto de `repos/kernel*`, además
 de `vendor/`, `libs/` y `.cargo/`, así que el build puede hacerse offline. Ver
 [`docs/build-e-instalacion.md`](docs/build-e-instalacion.md).
 

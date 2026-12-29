@@ -86,6 +86,39 @@ kavrion_write_sddm_wayland() {
     local compositor="weston --shell=kiosk"
     if [[ "$desktop" == "kde" ]]; then
         compositor="kwin_wayland --drm --no-lockscreen --no-global-shortcuts"
+    else
+        mkdir -p "$root/usr/lib/kavrion"
+        cat > "$root/usr/lib/kavrion/weston-greeter" <<'WESTON_WRAPPER'
+#!/bin/sh
+# Poke the runtime directory after weston creates its Wayland socket: Kavrion's
+# tmpfs inotify does not deliver an event for the socket bind itself, which
+# leaves SDDM's WaylandSocketWatcher waiting until timeout. The poker runs in a
+# background subshell and the wrapper execs weston so SDDM can terminate the
+# compositor process cleanly when the greeter session ends.
+runtime="${XDG_RUNTIME_DIR:-/tmp}"
+(
+    i=0
+    while [ "$i" -lt 200 ]; do
+        for sock in "$runtime"/wayland-*; do
+            if [ -S "$sock" ]; then
+                j=0
+                while [ "$j" -lt 10 ]; do
+                    : > "$runtime/.kavrion-wayland-ready" 2>/dev/null || true
+                    rm -f "$runtime/.kavrion-wayland-ready" 2>/dev/null || true
+                    sleep 0.1
+                    j=$((j + 1))
+                done
+                exit 0
+            fi
+        done
+        sleep 0.05
+        i=$((i + 1))
+    done
+) >/dev/null 2>&1 &
+exec weston --shell=kiosk "$@"
+WESTON_WRAPPER
+        chmod 0755 "$root/usr/lib/kavrion/weston-greeter"
+        compositor="/usr/lib/kavrion/weston-greeter"
     fi
     mkdir -p "$root/etc/sddm.conf.d"
     cat > "$root/etc/sddm.conf.d/10-kavrion-wayland.conf" <<EOF

@@ -79,7 +79,7 @@ workspace de Cargo de la raíz.
 
 | Archivo | Responsabilidad |
 |---|---|
-| `PKGBUILD` | Metadatos, dependencias, `build()` y `package()` de `kavrion-kernel`; usa `cargo xtask uefi` + `initramfs/build.sh` o artefactos locales |
+| `PKGBUILD` | Metadatos, dependencias, `build()` y `package()` de `kavrion-kernel`; usa `cargo xtask uefi` (perfil Arch-compat: `--features uefi,abi-linux`, compila `kernel-services` + `abi-linux` + `kernel`) + `initramfs/build.sh` o artefactos locales |
 | `initramfs/init.c` | PID 1 freestanding: cmdline, root/UUID/LABEL/escaneo ext4, montajes (`/run` `mode=0755`, `/dev/shm` `mode=1777`), copia de `/etc/resolv.conf` si existe y exec de systemd con `argv` terminado en `NULL` y `SYSTEMD_LOG_LEVEL=info` sin forzar target console |
 | `initramfs/init.ld` | Layout estático W^X a `0x400000` |
 | `initramfs/build.sh` | Compila `init` y empaqueta `initramfs.cpio` reproducible |
@@ -126,7 +126,7 @@ workspace de Cargo de la raíz.
 
 ```text
 workspace
-  cargo xtask uefi --release
+  cargo xtask uefi --release   # Arch-compat: --features uefi,abi-linux
   initramfs/build.sh
         │
         ├── makepkg/PKGBUILD  -> kavrion-kernel (.pkg.tar.zst)
@@ -201,5 +201,5 @@ arranque instalado
   `systemd-boot`. No se usa systemd-stub/ukify.
 - Firma el KBI final, no el PE suelto, si hay Secure Boot.
 - Prueba el arranque con solo el KBI en la ESP (initramfs embebido) y con el
-  fichero externo como fallback en `repos/kernel-tests/qemu/secureboot-smoke.py`.
-- `repos/kernel-tests/qemu/tpm-smoke.py` cubre TPM2 con `swtpm`.
+  fichero externo como fallback en `repos/tests/qemu/secureboot-smoke.py`.
+- `repos/tests/qemu/tpm-smoke.py` cubre TPM2 con `swtpm`.

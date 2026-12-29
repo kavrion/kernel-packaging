@@ -107,11 +107,17 @@ check "core list includes iproute2" grep -qx 'iproute2' "$PKG/installer/packages
 check "core list includes linux-firmware and FUSE" bash -c \
     "grep -qx linux-firmware '$PKG/installer/packages/core.x86_64' && grep -qx fuse3 '$PKG/installer/packages/core.x86_64'"
 
-for extra in quickshell-git swayosd-git bibata-cursor-theme mpvpaper networkmanager-dmenu-git; do
+for extra in bibata-cursor-theme-bin mpvpaper networkmanager-dmenu-git; do
     check "hyprland AUR list includes $extra" \
         grep -qx "$extra" "$PKG/installer/packages/desktop-hyprland.aur"
     check "official hyprland list excludes AUR extra $extra" \
         bash -c "! grep -qx '$extra' '$PKG/installer/packages/desktop-hyprland.x86_64'"
+done
+for pkg in quickshell swayosd rust; do
+    check "official hyprland list includes $pkg" \
+        grep -qx "$pkg" "$PKG/installer/packages/desktop-hyprland.x86_64"
+    check "hyprland AUR list excludes official package $pkg" \
+        bash -c "! grep -qx '$pkg' '$PKG/installer/packages/desktop-hyprland.aur'"
 done
 check "hyprland desktop list includes XWayland" \
     grep -qx 'xorg-xwayland' "$PKG/installer/packages/desktop-hyprland.x86_64"
@@ -134,14 +140,14 @@ check "core and full lists do not pull sddm" bash -c \
 check "sway/niri/gnome lists are complete" bash -c \
     "grep -qx sddm '$PKG/installer/packages/desktop-sway.x86_64' && grep -qx sddm '$PKG/installer/packages/desktop-niri.x86_64' && grep -qx gdm '$PKG/installer/packages/desktop-gnome.x86_64' && grep -qx xdg-desktop-portal-gnome '$PKG/installer/packages/desktop-gnome.x86_64'"
 check "no AUR package appears in an official .x86_64 list" bash -c \
-    "for f in '$PKG'/installer/packages/*.x86_64; do if grep -Eq '^(quickshell-git|swayosd-git|bibata-cursor-theme|mpvpaper|networkmanager-dmenu-git)\$' \"\$f\"; then exit 1; fi; done"
+    "for f in '$PKG'/installer/packages/*.x86_64; do if grep -Eq '^(quickshell-git|swayosd-git|bibata-cursor-theme-bin|bibata-cursor-theme|mpvpaper|networkmanager-dmenu-git)\$' \"\$f\"; then exit 1; fi; done"
 check "AUR lists contain only AUR extras" bash -c \
-    "for f in '$PKG'/installer/packages/*.aur; do while read -r line; do line=\${line%%#*}; for t in \$line; do case \"\$t\" in quickshell-git|swayosd-git|bibata-cursor-theme|mpvpaper|networkmanager-dmenu-git) ;; *) exit 1 ;; esac; done; done < \"\$f\"; done"
+    "for f in '$PKG'/installer/packages/*.aur; do while read -r line; do line=\${line%%#*}; for t in \$line; do case \"\$t\" in bibata-cursor-theme-bin|mpvpaper|networkmanager-dmenu-git) ;; *) exit 1 ;; esac; done; done < \"\$f\"; done"
 
 check "build-packages imports the AUR desktop extras" bash -c \
     "grep -Fq 'AUR_EXTRAS=(' '$PKG/tools/build-packages.sh' && grep -Fq 'import_arch_package' '$PKG/tools/build-packages.sh' && grep -Fq 'KAVRION_AUR_PREBUILT_DIR' '$PKG/tools/build-packages.sh'"
 check "build-packages lists all AUR desktop extras" bash -c \
-    "for p in quickshell-git swayosd-git bibata-cursor-theme mpvpaper networkmanager-dmenu-git; do grep -Fq \"\$p\" '$PKG/tools/build-packages.sh' || exit 1; done"
+    "for p in bibata-cursor-theme mpvpaper networkmanager-dmenu-git; do grep -Fq \"\$p\" '$PKG/tools/build-packages.sh' || exit 1; done"
 check "build-packages supports signed repositories and public key export" bash -c \
     "grep -Fq 'KAVRION_REPO_SIGN_KEY' '$PKG/tools/build-packages.sh' && grep -Fq 'repo-add --sign' '$PKG/tools/build-packages.sh' && grep -Fq 'kavrion.pub' '$PKG/tools/build-packages.sh' && grep -Fq 'KAVRION_REQUIRE_SIGNED_REPO' '$PKG/tools/build-packages.sh'"
 check "build-packages respects CARGO_TARGET_DIR" bash -c \
@@ -168,7 +174,7 @@ check "installer refuses installed systems by default" \
 check "installer requires xpm-aur from the local repo" \
     grep -Fq 'local tools=(xpm xpkg xpm-aur)' "$PKG/installer/install.sh"
 check "installer installs AUR packages via xpm-aur as the user" \
-    grep -Fq '/usr/bin/xpm-aur -S --aur --needed --noconfirm' "$PKG/installer/install.sh"
+    grep -Fq '/usr/bin/xpm-aur --no-chroot -S --aur --needed --noconfirm' "$PKG/installer/install.sh"
 check "installer passes the no-alpm-hooks dir through sudo" \
     grep -Fq 'XPM_ALPM_HOOKS_DIRS=/run/xpm/no-alpm-hooks' "$PKG/installer/install.sh"
 check "installer declares the AUR sudoers env_keep rule" \
@@ -238,7 +244,7 @@ assert offline["repo"][1]["name"] == "arch"
 assert offline["repo"][1]["server"] == ["file:///srv/offline-arch"]
 assert offline["repo"][1]["sig_level"] == "required"
 assert offline["repo"][1]["database_sig_level"] == "optional"
-assert install["options"]["parallel_downloads"] == 32
+assert install["options"]["parallel_downloads"] == 15
 assert install["options"]["root_dir"] == "/mnt"
 assert target["options"]["root_dir"] == "/"
 assert target["options"]["db_path"] == "/var/lib/xpm"
@@ -265,7 +271,7 @@ check "validation checks -kavr version without hardcoding 262.2" bash -c \
     "grep -Fq 'systemd version branded -kavr' '$PKG/installer/validate.sh' && ! grep -Fq '262.2-1-kavr' '$PKG/installer/validate.sh'"
 
 check "installer finalizes update-done state relative to /usr" bash -c \
-    "grep -Fq 'finalize_update_state' '$PKG/installer/install.sh' && grep -Fq 'systemd-update-done' '$PKG/installer/install.sh' && grep -Fq 'arch-chroot \"\$MNT\" touch /usr' '$PKG/installer/install.sh'"
+    "grep -Fq 'finalize_update_state' '$PKG/installer/install.sh' && grep -Fq 'TIMESTAMP_NSEC=' '$PKG/installer/install.sh' && grep -Fq 'touch \"\$MNT/usr\"' '$PKG/installer/install.sh'"
 check "installer runs update-done after provisioning and boot install" bash -c \
     "awk '/^provision_system\$/{p=NR} /^install_boot\$/{b=NR} /^finalize_update_state\$/{f=NR} /^validate_target /{v=NR} END{exit !(p<b && b<f && f<v)}' '$PKG/installer/install.sh'"
 check "validation checks update-done stamps" bash -c \
@@ -273,7 +279,7 @@ check "validation checks update-done stamps" bash -c \
 check "validation checks the temporary AUR sudoers drop-in is removed" \
     grep -Fq 'temporary AUR sudoers drop-in removed' "$PKG/installer/validate.sh"
 check "validation checks Hyprland shell and XWayland" bash -c \
-    "grep -Fq 'quickshell installed' '$PKG/installer/validate.sh' && grep -Fq 'Xwayland binary installed' '$PKG/installer/validate.sh' && grep -Fq 'hyprland enables XWayland' '$PKG/installer/validate.sh'"
+    "grep -Fq 'quickshell installed' '$PKG/installer/validate.sh' && grep -Fq 'Xwayland binary installed' '$PKG/installer/validate.sh' && grep -Fq 'hyprland user override enables XWayland and keyboard' '$PKG/installer/validate.sh'"
 check "validation checks Hyprland desktop extras" bash -c \
     "grep -Fq 'swayosd server installed' '$PKG/installer/validate.sh' && grep -Fq 'Bibata cursor theme installed' '$PKG/installer/validate.sh' && grep -Fq 'mpvpaper installed' '$PKG/installer/validate.sh' && grep -Fq 'networkmanager-dmenu installed' '$PKG/installer/validate.sh'"
 check "validation checks Hyprland portals and session units" bash -c \
@@ -281,37 +287,37 @@ check "validation checks Hyprland portals and session units" bash -c \
 check "validation checks swayosd system unit masked for Hyprland" \
     grep -Fq 'swayosd input backend masked' "$PKG/installer/validate.sh"
 check "installer masks swayosd libinput backend for Hyprland" bash -c \
-    "grep -Fq 'systemctl mask swayosd-libinput-backend.service' '$PKG/installer/install.sh' && ! grep -Fq 'systemctl enable swayosd-libinput-backend.service' '$PKG/installer/install.sh'"
+    "grep -Fq 'mask_units+=(swayosd-libinput-backend.service)' '$PKG/installer/install.sh' && ! grep -Fq 'systemctl enable swayosd-libinput-backend.service' '$PKG/installer/install.sh'"
 check "hyprland-install masks swayosd libinput backend" bash -c \
     "grep -Fq 'systemctl mask swayosd-libinput-backend.service' '$PKG/scripts/tools/hyprland-install.sh' && ! grep -Fq 'systemctl enable swayosd-libinput-backend.service' '$PKG/scripts/tools/hyprland-install.sh'"
-check "hyprland config explicitly enables XWayland" bash -c \
-    "grep -A2 -F 'xwayland = {' '$PKG/scripts/config/equisdots/hyprland/config/hypr/settings.lua' | grep -Fq 'enabled = true'"
-check "vendored quickshell plugin SDK is present" bash -c \
-    "test -s '$PKG/scripts/config/equisdots/shell/core/sdk/qmldir' && test -s '$PKG/scripts/config/equisdots/shell/core/sdk/PluginHost.qml' && test -s '$PKG/scripts/config/equisdots/shell/core/sdk/SettingsStore.qml'"
-check "vendored plugin SDK keeps its Apache-2.0 license" bash -c \
-    "grep -q 'Apache License' '$PKG/scripts/config/equisdots/shell/core/sdk/LICENSE' && grep -q 'Apache-2.0' '$PKG/scripts/config/equisdots/shell/core/sdk/NOTICE'"
-check "quickshell plugin registry snapshot is valid empty JSON" bash -c \
-    "python3 -c \"import json; d=json.load(open('$PKG/scripts/config/equisdots/shell/plugins-registry.json')); assert d['version']==1 and d['plugins']==[]\""
-check "default wallpaper is bundled" \
-    test -s "$PKG/scripts/config/equisdots/hyprland/config/hypr/wallpapers/kavrion-default.png"
-check "hyprland-install seeds plugins registry and wallpaper cache" bash -c \
-    "grep -Fq 'ensure_plugins_registry' '$PKG/scripts/tools/hyprland-install.sh' && grep -Fq 'ensure_default_wallpaper' '$PKG/scripts/tools/hyprland-install.sh' && grep -Fq 'current_wallpaper.png' '$PKG/scripts/tools/hyprland-install.sh'"
-check "hyprland-install writes the davinci wrapper to the real script" bash -c \
-    "grep -Fq 'exec \"\$BASE/davinci/davinci.sh\"' '$PKG/scripts/tools/hyprland-install.sh' && ! grep -Fq 'davincix/davincix.sh' '$PKG/scripts/tools/hyprland-install.sh'"
-check "hyprland-install deploys vendored plugins into ui/plugins and hypr/plugins" \
-    grep -Fq 'deploy_offline_plugin' "$PKG/scripts/tools/hyprland-install.sh"
-check "hyprland-install pins default online refs and xwww version" bash -c \
-    "grep -Fq 'X_HYPR_REF=\"\${X_HYPR_REF:-v1.0.0}\"' '$PKG/scripts/tools/hyprland-install.sh' && grep -Fq 'XWWW_VERSION=\"\${XWWW_VERSION:-v0.13.2}\"' '$PKG/scripts/tools/hyprland-install.sh'"
-check "xwww installer refuses unverified downloads and pins source tag" bash -c \
-    "grep -Fq 'refusing unverified download' '$PKG/scripts/config/equisdots/dots/scripts/install-xwww.sh' && grep -Fq -- '--branch \"\$VERSION\"' '$PKG/scripts/config/equisdots/dots/scripts/install-xwww.sh'"
-check "quickshell autostart has software backend fallback" \
-    grep -Eq 'QT_QUICK_BACKEND.*software' "$PKG/scripts/config/equisdots/hyprland/config/hypr/autostart.lua"
-check "quickshell startup helper is present and executable" bash -c \
-    "test -x '$PKG/scripts/config/equisdots/hyprland/scripts/quickshell-start.sh' && grep -q 'QT_QUICK_BACKEND.*software' '$PKG/scripts/config/equisdots/hyprland/scripts/quickshell-start.sh' && grep -Fq 'quickshell-start.sh' '$PKG/scripts/config/equisdots/hyprland/config/hypr/autostart.lua'"
-check "software backend disables blur safely" bash -c \
-    "test -s '$PKG/scripts/config/equisdots/hyprland/config/hypr/lib/backend.lua' && grep -q 'is_software' '$PKG/scripts/config/equisdots/hyprland/config/hypr/settings.lua' && grep -q 'is_software' '$PKG/scripts/config/equisdots/hyprland/config/hypr/layers.lua' && grep -q 'disable_logs' '$PKG/scripts/config/equisdots/hyprland/config/hypr/settings.lua'"
-check "validation checks plugin SDK, registry and wallpaper" bash -c \
-    "grep -Fq 'quickshell plugin SDK deployed' '$PKG/installer/validate.sh' && grep -Fq 'quickshell plugin registry present' '$PKG/installer/validate.sh' && grep -Fq 'default wallpaper deployed for the user' '$PKG/installer/validate.sh' && grep -Fq 'quickshell software backend fallback configured' '$PKG/installer/validate.sh'"
+check "no vendored equisdots snapshot is present" bash -c \
+    "test ! -e '$PKG/scripts/config/equisdots' && test ! -e '$PKG/scripts/config'"
+check "hyprland-install uses upstream equisdots/dots main" bash -c \
+    "grep -Fq 'UPSTREAM_URL=\"https://github.com/equisdots/dots.git\"' '$PKG/scripts/tools/hyprland-install.sh' && grep -Fq 'X_HYPR_REF=\"\${X_HYPR_REF:-main}\"' '$PKG/scripts/tools/hyprland-install.sh' && grep -Fq 'bash \"\$DOTS_BIN\" install' '$PKG/scripts/tools/hyprland-install.sh'"
+check "hyprland-install prefetches upstream clones" \
+    grep -Fq 'prefetch_equisdots_repos' "$PKG/scripts/tools/hyprland-install.sh"
+check "hyprland-install pins xwww version" \
+    grep -Fq 'XWWW_VERSION="${XWWW_VERSION:-v0.13.2}"' "$PKG/scripts/tools/hyprland-install.sh"
+check "default wallpaper brand asset is bundled" \
+    test -s "$PKG/scripts/assets/kavrion-default.png"
+check "hyprland-install seeds wallpaper cache" bash -c \
+    "grep -Fq 'ensure_default_wallpaper' '$PKG/scripts/tools/hyprland-install.sh' && grep -Fq 'current_wallpaper.png' '$PKG/scripts/tools/hyprland-install.sh'"
+check "user-seed writes upstream config.user-input override" bash -c \
+    "grep -Fq 'config/user-input.lua' '$PKG/scripts/install/user-seed.sh' && grep -Fq 'xwayland = {' '$PKG/scripts/install/user-seed.sh'"
+check "user-seed requests Qt Quick software backend" \
+    grep -Fq 'QT_QUICK_BACKEND=software' "$PKG/scripts/install/user-seed.sh"
+check "installer sets Qt software backend without hiding EGL DRM devices" bash -c \
+    "grep -Fq 'QT_QUICK_BACKEND=software' '$PKG/installer/install.sh' && ! grep -Fq 'LIBGL_ALWAYS_SOFTWARE=1' '$PKG/installer/install.sh'"
+check "validation checks upstream equisdots clone and wallpaper" bash -c \
+    "grep -Fq 'quickshell plugin SDK deployed' '$PKG/installer/validate.sh' && grep -Fq 'quickshell plugin registry present' '$PKG/installer/validate.sh' && grep -Fq 'default wallpaper deployed for the user' '$PKG/installer/validate.sh' && grep -Fq 'upstream equisdots hyprland clone present' '$PKG/installer/validate.sh'"
+check "installer supports prebuilt full target image fast path" bash -c \
+    "grep -Fq 'install_packages_from_target_image' '$PKG/installer/install.sh' && grep -Fq 'USE_TARGET_IMAGE' '$PKG/installer/install.sh' && grep -Fq 'KAVRION_TARGET_IMAGE' '$PKG/installer/install.sh'"
+check "installer streams prebuilt raw ext4 target image" bash -c \
+    "grep -Fq 'TARGET_IMAGE_RAW' '$PKG/installer/install.sh' && grep -Fq 'stdbuf -i4M -o8M zstd -dcq < \"\$image\" > \"\$ROOTP\"' '$PKG/installer/install.sh' && grep -Fq 'resize2fs \"\$ROOTP\"' '$PKG/installer/install.sh' && grep -Fq 'tune2fs -U random' '$PKG/installer/install.sh' && grep -Fq '/root/kavrion-target.ext4.zst' '$PKG/installer/install.sh'"
+check "installer skips upstream refetch for preinstalled target image" \
+    grep -Fq 'X_HYPR_PREINSTALLED=1' "$PKG/installer/install.sh"
+check "installer expands __KAVRION_HOME__ placeholders" \
+    grep -Fq '__KAVRION_HOME__' "$PKG/installer/install.sh"
 check "x kernel sync writes timeout 0" \
     grep -Fq 'timeout 0' "$PKG/scripts/bin/x-kernel-sync.sh"
 check "build-packages packages xpm-aur" \
@@ -362,7 +368,7 @@ if HOME="$USER_TMP" X_SKEL_DIR="$TMP/empty-skel" X_CONFIG_SEED="$TMP/empty-confi
     check "user provisioning seeds environment.d locale/keyboard" bash -c \
         "grep -q '^LANG=es_ES.UTF-8\$' '$USER_TMP/.config/environment.d/10-kavrion-locale.conf' && grep -q '^XKB_DEFAULT_LAYOUT=es\$' '$USER_TMP/.config/environment.d/10-kavrion-locale.conf'"
     check "user provisioning writes Hyprland keyboard override" bash -c \
-        "grep -q 'kb_layout = \"es\"' '$USER_TMP/.config/hypr/config/user-keyboard.lua'"
+        "grep -q 'kb_layout = \"es\"' '$USER_TMP/.config/hypr/config/user-input.lua' && grep -q 'xwayland = {' '$USER_TMP/.config/hypr/config/user-input.lua'"
 else
     check "user provisioning seeds environment.d locale/keyboard" false
     check "user provisioning writes Hyprland keyboard override" false
@@ -377,14 +383,10 @@ HOME="$USER_TMP" X_SKEL_DIR="$TMP/empty-skel" X_CONFIG_SEED="$TMP/empty-config" 
     bash "$PKG/scripts/install/user-seed.sh" >/dev/null 2>&1 || true
 check "user provisioning writes Niri keyboard config" bash -c \
     "grep -q 'layout \"br\"' '$USER_TMP/.config/niri/config.kdl' && grep -q 'variant \"abnt2\"' '$USER_TMP/.config/niri/config.kdl'"
-check "hyprland settings no longer hardcodes es layout" bash -c \
-    "! grep -Eq 'kb_layout[[:space:]]*=[[:space:]]*\"es\"' '$PKG/scripts/config/equisdots/hyprland/config/hypr/settings.lua' && grep -Fq 'XKB_DEFAULT_LAYOUT' '$PKG/scripts/config/equisdots/hyprland/config/hypr/settings.lua'"
-check "hyprland config loads user-keyboard override" \
-    grep -Fq 'config.user-keyboard' "$PKG/scripts/config/equisdots/hyprland/config/hypr/hyprland.lua"
-check "volume listener does not call masked swayosd" bash -c \
-    "! grep -Fq 'swayosd-client' '$PKG/scripts/config/equisdots/hyprland/scripts/volume_listener.sh' && ! grep -Fq 'volume_listener.sh' '$PKG/scripts/config/equisdots/hyprland/config/hypr/autostart.lua'"
-check "hyprland autostart prefers hyprpolkitagent" \
-    grep -Fq 'hyprpolkitagent' "$PKG/scripts/config/equisdots/hyprland/config/hypr/autostart.lua"
+check "hyprland user override is generated with XWayland enabled" bash -c \
+    "grep -Fq 'config/user-input.lua' '$PKG/scripts/install/user-seed.sh' && grep -Fq 'xwayland = {' '$PKG/scripts/install/user-seed.sh' && grep -Fq 'enabled = true' '$PKG/scripts/install/user-seed.sh'"
+check "user environment exports locale XKB and software Qt backend without LIBGL override" bash -c \
+    "grep -q '^XKB_DEFAULT_LAYOUT=br\$' '$USER_TMP/.config/environment.d/10-kavrion-locale.conf' && grep -q '^QT_QUICK_BACKEND=software\$' '$USER_TMP/.config/environment.d/10-kavrion-locale.conf' && ! grep -q '^LIBGL_ALWAYS_SOFTWARE=' '$USER_TMP/.config/environment.d/10-kavrion-locale.conf'"
 
 # --- provisioning scripts ---------------------------------------------------
 check "post-install writes X identity without x-release-apply" \
@@ -454,7 +456,7 @@ check "installer does not recursively bind live /sys or /dev into target" bash -
 check "installer makes / private before mounting the target" bash -c \
     "grep -Fq 'mount --make-rprivate /' '$PKG/installer/install.sh'"
 check "installer validates X branding in os-release and issue" bash -c \
-    "grep -Fq '^ID=x' '$PKG/installer/validate.sh' && grep -Fq 'carries X identity' '$PKG/installer/validate.sh' && grep -Fq 'X (Kavrion)' '$PKG/installer/validate.sh'"
+    "grep -Fq '^ID=x' '$PKG/installer/validate.sh' && grep -Fq 'carries X identity' '$PKG/installer/validate.sh' && grep -Fq 'Kavrion' '$PKG/installer/validate.sh'"
 check "installer validates boot entry title has no Linux branding" \
     grep -Fq 'KBI boot entry title has no Linux branding' "$PKG/installer/validate.sh"
 check "kernel sync/rollback entry titles use X (Kavrion)" bash -c \

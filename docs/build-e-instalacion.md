@@ -37,19 +37,23 @@ El `PKGBUILD` de `kavrion-kernel` acepta dos fuentes:
 
 1. `kernel.efi` e `initramfs.cpio` en el directorio del `PKGBUILD` (artefactos
    prebuilt).
-2. El workspace local: ejecuta `cargo xtask uefi --release --offline`, copia
+2. El workspace local: ejecuta `cargo xtask uefi --release --offline` (perfil
+   Arch-compat: `--features uefi,abi-linux`, compila `kernel-services` +
+   `abi-linux` + `kernel`), copia
    `target/x86_64-unknown-uefi/release/kernel-uefi.efi` y compila el initramfs
    oficial con `initramfs/build.sh`. Se puede forzar el workspace con
-   `KAVRION_WORKSPACE=ruta/al/workspace`.
+   `KAVRION_WORKSPACE=ruta/al/workspace`. El paquete opcional
+   `kavrion-abi-linux` (manifiesto `abi-linux.toml` y `PKGBUILD`) vive en
+   `repos/abi-linux`.
 
 ```bash
 # Desde la raíz del workspace:
 source scripts/env.sh
 cargo xtask uefi --release
-bash repos/kernel-packaging/initramfs/build.sh
+bash repos/packaging/initramfs/build.sh
 
 # Kernel (Arch package):
-cd repos/kernel-packaging
+cd repos/packaging
 makepkg -f --nodeps --noconfirm
 
 # Política:
@@ -111,7 +115,7 @@ y binarios directamente al medio (ver [Build de ISO](#build-de-iso)).
 ```bash
 # Desde la raíz del workspace (repos/xpm y repos/xpkg disponibles):
 KAVRION_REPO_SIGN_KEY=ruta/clave-secreta.asc \
-  bash repos/kernel-packaging/tools/build-packages.sh
+  bash repos/packaging/tools/build-packages.sh
 # Salida por defecto: cache/kavrion-repo/
 #   packages/*.xp          kavrion-kernel, policy, scripts, xpm, xpkg, xpm-aur
 #                          + extras AUR de escritorio si hay paquetes prebuilt
@@ -167,8 +171,9 @@ cd dist && sha256sum -c SHA256SUMS
 ```
 
 El archivo incluye `Cargo.toml`, `Cargo.lock`, `.cargo/config.toml`, `vendor/`,
-`libs/`, `scripts/env.sh` y todos los `repos/kernel*`; excluye `target/`,
-`esp/`, `.git`, logs, paquetes y `repos/kernel-tests/userland/build/`. El tar
+`libs/`, `scripts/env.sh` y los 16 repos de componentes bajo `repos/`
+(incluido `repos/services`); excluye `target/`, `esp/`, `.git`, logs, paquetes
+y `repos/tests/userland/build/`. El tar
 usa entradas ordenadas, mtime fijo y owner/group 0 para que dos ejecuciones den
 el mismo SHA-256.
 
@@ -177,8 +182,8 @@ Build desde un checkout limpio extraído del tarball:
 ```bash
 source scripts/env.sh
 cargo xtask uefi --release --offline
-bash repos/kernel-packaging/initramfs/build.sh
-cd repos/kernel-packaging
+bash repos/packaging/initramfs/build.sh
+cd repos/packaging
 makepkg -f --nodeps --noconfirm
 ```
 
@@ -356,11 +361,11 @@ instalado arranca con el kernel Kavrion (`/proc/version` Kavrion, `uname -s`
 Linux por ABI). El E2E interactivo full/Hyprland y el login gráfico SDDM están
 validados con `final65`; quedan pendientes el release firmado y el hardware físico.
 
-El perfil `repos/kernel-packaging/iso/` basado en `mkarchiso` queda **legado**
+El perfil `repos/packaging/iso/` basado en `mkarchiso` queda **legado**
 y se conserva solo como referencia/laboratorio:
 
 ```bash
-bash repos/kernel-packaging/iso/build-iso.sh   # LEGADO (mkarchiso)
+bash repos/packaging/iso/build-iso.sh   # LEGADO (mkarchiso)
 ```
 
 Requiere `mkarchiso` (archiso), root/CAP_SYS_ADMIN, `xorriso`,

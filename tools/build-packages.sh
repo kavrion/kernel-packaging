@@ -268,8 +268,6 @@ build_tool_package xpm-aur "$xpm_aur_bin" "$xpm_aur_version" \
 # prebuilt Arch packages (xpm-aur cache) as native .xp archives. The payload of
 # desktop-hyprland.x86_64 references them by name.
 AUR_EXTRAS=(
-    quickshell-git
-    swayosd-git
     bibata-cursor-theme
     mpvpaper
     networkmanager-dmenu-git

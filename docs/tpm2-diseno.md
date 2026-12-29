@@ -36,7 +36,7 @@ emulator,id=tpm0` + `-device tpm-crb,tpmdev=tpm0` (`swtpm socket --tpm2
   posterior añade el TPM del kernel; el stub sigue entregando
   `BootInfo.tpm_event_log = None`.
 
-`repos/kernel-tests/qemu/tpm-smoke.py` comprueba la evidencia de firmware y,
+`repos/tests/qemu/tpm-smoke.py` comprueba la evidencia de firmware y,
 con el driver actual, `/dev/tpm0`, `/sys/class/tpm/tpm0` y la medición del
 kernel.
 
