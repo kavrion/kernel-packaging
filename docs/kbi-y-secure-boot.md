@@ -155,7 +155,7 @@ Arranque manual de comprobación (usando una copia mutable de las variables):
 
 ```bash
 cp cache/sb/OVMF_VARS.sb.fd cache/sb/OVMF_VARS.run.fd
-qemu-system-x86_64 -machine q35 -m 2G -smp 1 -accel tcg \
+qemu-system-x86_64 -machine q35 -m 8G -smp 1 -accel tcg \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.secboot.4m.fd \
   -drive if=pflash,format=raw,file=cache/sb/OVMF_VARS.run.fd \
   -drive format=raw,file=fat:rw:esp \

@@ -24,9 +24,11 @@ Flujo de `init`:
      primero que contenga el `init` solicitado.
 3. Desmonta el montaje RO automático de `/mnt`, monta la raíz en RW y monta
    proc, sysfs, cgroup2, devtmpfs, devpts y tmpfs con datos explícitos:
-   `/dev/shm` con `mode=1777` y `/run` con `mode=0755`. Así `/run` no queda
-   sticky world-writable (el default tmpfs del kernel es 1777) y systemd no
-   marca sus ficheros generados como world-writable.
+   `/dev/shm` con `mode=1777` y `/run` con `mode=0755`. El servicio neutral
+   `tmpfs` usa por defecto `mode=0755`; el perfil Linux inyecta `mode=1777`
+   desde `abi-linux/src/dispatch/fs/mount.rs` cuando falta `mode=`, y `init`
+   pasa ambos modos explícitos para que `/run` no quede sticky world-writable
+   ni systemd marque sus ficheros generados como world-writable.
 4. Antes del chroot copia `/etc/resolv.conf` desde el initramfs a
    `/mnt/etc/resolv.conf`; si el archivo del initramfs no existe, no pisa el
    del sistema.
