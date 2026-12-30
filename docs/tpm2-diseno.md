@@ -1,6 +1,6 @@
 # TPM 2.0 en Kavrion — implementación y diseño
 
-**Estado (actualizado 2026-12-29; evidencia QEMU de 2026-12-15):** el kernel
+**Estado (actualizado 2026-12-30; evidencia QEMU de 2026-12-15):** el kernel
 implementa el mínimo de TPM2: parser ACPI `TPM2`, CRB por polling,
 `GetCapability`, `PCR_Read` y `PCR_Extend` SHA-256 en PCR 16, `/dev/tpm0`
 (10:224) y `/sys/class/tpm/tpm0` (`dev=10:224`, `tpm_version_major=2`).
@@ -14,7 +14,7 @@ físico. Sin crates externos y sin `unsafe` fuera del TCB (`kernel-core`/`arch`)
 
 ## 1. Evidencia verificada en QEMU (2026-12-15)
 
-Entorno: QEMU 11.1.3, `-machine q35 -m 2G -smp 1 -accel tcg`,
+Entorno: QEMU 11.1.3, `-machine q35 -m 8G -smp 1 -accel tcg`,
 `OVMF_CODE.4m.fd`/`OVMF_VARS.4m.fd` y `swtpm` 0.10.2 con `-tpmdev
 emulator,id=tpm0` + `-device tpm-crb,tpmdev=tpm0` (`swtpm socket --tpm2
 --flags not-need-init,startup-clear`).

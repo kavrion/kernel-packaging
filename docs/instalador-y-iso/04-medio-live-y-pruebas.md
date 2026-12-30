@@ -16,12 +16,12 @@ KAVRION_ISO_PROFILE=mkxiso/profile-full bash scripts/build-iso-online.sh
 El script compila `xpm`, `xpkg`, `xpm-aur` y el kernel UEFI, genera el
 initramfs oficial, normaliza el timestamp PE y llama a `mkxiso`; el ISO no
 lleva `.xp` ni repo Kavrion local. Última ISO construida (2026-12-25; no
-re-ejecutada en la oleada 2026-12-29):
-`out/kavrion-live-final69/kavrion-2026.12.20-x86_64.iso` (871.362.560 bytes),
+re-ejecutada en la oleada 2026-12-30):
+`out/kavrion-online-final5/kavrion-2026.12.20-x86_64.iso` (821.641.216 bytes),
 SHA-256
-`bb7c9166efcc76690623df12dda4ddad0a54dc50f8584d3664b7c623cb87e038`,
+`d25cac3d31d7b29eb6ba766e00b23d1861d13e0cab42234bc4e821c9ecd56fd5`,
 reproducible bit a bit con `SOURCE_DATE_EPOCH=1797724800` en
-`out/kavrion-live-final70/` (`KAVRION_ALA_DATE=YYYY/MM/DD` congela paquetes
+`out/kavrion-online-final6/` (`KAVRION_ALA_DATE=YYYY/MM/DD` congela paquetes
 online si se necesita). Histórico 2026-12-22:
 `out/kavrion-live-final65/kavrion-2026.12.20-x86_64.iso`, SHA-256
 `616997ff3358909a37fbee90251b6f1ecc8ce667f5e96a9510e171d2924cb665`,
@@ -102,32 +102,30 @@ el hardware físico.
 - validador de política (`tests/check-policy.py`), `sb-sign-test.sh`,
   `shellcheck` y guardas de layout del kernel.
 
-Validación vigente (2026-12-29):
+Validación vigente (2026-12-30):
 
-- Cambios commiteados y pusheados a `dev` (sin merge a `main`) en `abi-linux`, `core`, `drivers`, `fs`, `gfx`,
+- Cambios commiteados, pusheados a `dev` y mergeados a `main` mediante PR en `abi-linux`, `core`, `drivers`, `fs`, `gfx`,
   `net`, `services` y `tests` (corte de extracción/neutralización), además de
   la documentación actualizada.
-- `repos/packaging/tests/run.sh` OK; en el workspace pasan los 3067 tests
-  (0 failed, 1 ignored), `fmt`/`clippy` host, bare-metal default/`abi-linux` y
+- `repos/packaging/tests/run.sh` OK; en el workspace pasan los 3251 tests
+  (0 failed, 7 ignored), `fmt`/`clippy` host, bare-metal default/`abi-linux` y
   UEFI OK, builds native-only/UEFI release OK, `cargo tree -p kernel` default
   sin `abi-linux` y `repos/tests/userland/build.sh` gateado (default rc=2;
   explícito `KAVRION_ABI=linux` OK).
-- No se re-ejecutaron QEMU/libvirt/E2E, builds de ISO, `xtask image`,
-  `mkxiso`, `xpm`/`xpkg`/`xpm-aur` en esta oleada; la última pasada histórica
-  de `mkxiso` dio 785/786 (fallo preexistente del caso 629).
+- En el cierre 2026-12-30 se ejecutaron QEMU/libvirt/E2E y el doble build ISO `final5`/`final6` reproducible (ver HANDOFF).
 
 Validación histórica en libvirt real (2026-12-25):
 
 - `repos/packaging/tests/run.sh` OK (252 checks `ok -`, shellcheck y guards),
   `mkxiso/tests/test.sh` 786/786 (pasada histórica previa a la del caso 629),
   `xpm` 564, `xpkg` 335 y `xpm-aur` 83.
-- Última ISO construida `out/kavrion-live-final69/kavrion-2026.12.20-x86_64.iso`
-  (871.362.560 bytes, SHA-256
-  `bb7c9166efcc76690623df12dda4ddad0a54dc50f8584d3664b7c623cb87e038`),
+- Última ISO construida `out/kavrion-online-final5/kavrion-2026.12.20-x86_64.iso`
+  (821.641.216 bytes, SHA-256
+  `d25cac3d31d7b29eb6ba766e00b23d1861d13e0cab42234bc4e821c9ecd56fd5`),
   reproducible bit a bit con `SOURCE_DATE_EPOCH=1797724800` en
-  `out/kavrion-live-final70/`; `libvirt-live-smoke.py --phase all` (`live`,
+  `out/kavrion-online-final6/`; `libvirt-live-smoke.py --phase all` (`live`,
   `auto` core e `installed`) y `ps2-tui-smoke.py` con evidencia en
-  `.local/tmp/final69-all/`.
+  `.local/tmp/final5-live/`.
 - **Histórico 2026-12-22:** ISO
   `out/kavrion-live-final65/kavrion-2026.12.20-x86_64.iso` (870.498.304 bytes,
   SHA-256

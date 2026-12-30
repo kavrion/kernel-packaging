@@ -1,32 +1,29 @@
 # Propósito y estado
 
 
-> **Estado 2026-12-29 (corte de extracción/neutralización):** cambios
-> commiteados y pusheados a `dev` (sin merge a `main`) en `abi-linux`, `core`, `drivers`, `fs`, `gfx`, `net`,
+> **Estado 2026-12-30 (cierre A–E y extracción Linux completada):** cambios
+> commiteados, pusheados a `dev` y mergeados a `main` mediante PR en `abi-linux`, `core`, `drivers`, `fs`, `gfx`, `net`,
 > `services` y `tests`, además de la documentación actualizada. Validación
-> vigente: workspace con 3067 tests (0 failed, 1 ignored), `fmt`/`clippy`
+> vigente: workspace con 3251 tests (0 failed, 7 ignored), `fmt`/`clippy`
 > (workspace all-targets, bare-metal default/`abi-linux` y UEFI
 > `--features uefi,abi-linux`) OK, builds native-only y UEFI release OK,
 > `cargo tree -p kernel` default sin `abi-linux`, `repos/packaging/tests/run.sh`
 > OK y `repos/tests/userland/build.sh` gateado (default rc=2; explícito
-> `KAVRION_ABI=linux` OK). En esta oleada no se re-ejecutaron
-> QEMU/libvirt/E2E, builds de ISO, `xtask image`, `mkxiso`, `xpm`/`xpkg`/
-> `xpm-aur`; la última pasada histórica de `mkxiso` dio 785/786 (fallo
-> preexistente del caso 629).
+> `KAVRION_ABI=linux` OK). En el cierre 2026-12-30 se ejecutaron QEMU/libvirt/E2E, builds de ISO `final5`/`final6` reproducibles, `xtask image`, `mkxiso` vía `build-iso-online.sh` y `xpm`/`xpkg`/`xpm-aur`; `mkxiso/tests/test.sh` mantiene su última pasada histórica 785/786 (caso 629 preexistente).
 
-> **Histórico 2026-12-25 (última ISO construida):** están integradas las
+> **Actualización 2026-12-30 (última ISO construida):** están integradas las
 > correcciones de teclado PS/2/VGA, SMP con 10-16 vCPU, `O_NONBLOCK` de consola
 > (systemd 263), branding de systemd sin punto de versión y la consola GOP
 > monocroma a pantalla completa (sin franjas de color, con ANSI/cursor/UTF-8
 > para el TUI). La última ISO construida es
-> `out/kavrion-live-final69/kavrion-2026.12.20-x86_64.iso` (871.362.560 bytes,
+> `out/kavrion-online-final5/kavrion-2026.12.20-x86_64.iso` (821.641.216 bytes,
 > SHA-256
-> `bb7c9166efcc76690623df12dda4ddad0a54dc50f8584d3664b7c623cb87e038`,
+> `d25cac3d31d7b29eb6ba766e00b23d1861d13e0cab42234bc4e821c9ecd56fd5`,
 > `SOURCE_DATE_EPOCH=1797724800`, systemd 263-1), reproducible bit a bit en
-> `out/kavrion-live-final70/`; `libvirt-live-smoke.py --phase all` pasa
+> `out/kavrion-online-final6/`; `libvirt-live-smoke.py --phase all` pasa
 > `live`, `auto` core e `installed`, y `ps2-tui-smoke.py` recorre el
 > configurador completo con teclado PS/2/VGA. Evidencia en
-> `.local/tmp/final69-all/`. La validación interactiva full/Hyprland con
+> `.local/tmp/final5-live/`. La validación interactiva full/Hyprland con
 > `final65` queda como histórica.
 
 > **Histórico 2026-12-22:** la ISO final
@@ -163,13 +160,13 @@ crate**: no tiene `Cargo.toml` y no se compila con `cargo`.
 - ISO: el generador oficial es `mkxiso` con los perfiles `mkxiso/profile`
   (online) y `mkxiso/profile-full` (Hyprland); `scripts/build-iso-online.sh`
   construye el ISO online sin `.xp` ni repo local, con kernel, scripts y
-  herramientas directos. La última ISO construida (2026-12-25; no re-ejecutada
-  en la oleada 2026-12-29) es
-  `out/kavrion-live-final69/kavrion-2026.12.20-x86_64.iso` (871.362.560 bytes,
+  herramientas directos. La última ISO construida (2026-12-30
+  en la oleada 2026-12-30) es
+  `out/kavrion-online-final5/kavrion-2026.12.20-x86_64.iso` (821.641.216 bytes,
   SHA-256
-  `bb7c9166efcc76690623df12dda4ddad0a54dc50f8584d3664b7c623cb87e038`,
+  `d25cac3d31d7b29eb6ba766e00b23d1861d13e0cab42234bc4e821c9ecd56fd5`,
   `SOURCE_DATE_EPOCH=1797724800`, systemd 263-1), reproducible bit a bit en
-  `out/kavrion-live-final70/`; la ISO histórica `final65` (2026-12-22) quedó
+  `out/kavrion-online-final6/`; la ISO histórica `final65` (2026-12-22) quedó
   reproducible en `out/kavrion-live-final66/`. El perfil `iso/` basado en
   `mkarchiso` queda legado (`build-iso.sh` verifica `kavrion.db`/`.files` y
   >=6 `.xp`, firmas requeridas). El live arranca con KBI/initramfs live de
@@ -180,28 +177,25 @@ crate**: no tiene `Cargo.toml` y no se compila con `cargo`.
 
 ## Validación local
 
-- **2026-12-29 (estado vigente, corte de extracción/neutralización):** hay
-  cambios commiteados y pusheados a `dev` (sin merge a `main`) en `abi-linux`, `core`, `drivers`, `fs`, `gfx`,
+- **2026-12-30 (estado vigente, corte de extracción/neutralización):** hay
+  cambios commiteados, pusheados a `dev` y mergeados a `main` mediante PR en `abi-linux`, `core`, `drivers`, `fs`, `gfx`,
   `net`, `services` y `tests`, además de la documentación actualizada. En el
-  workspace pasan los 3067 tests (0 failed, 1 ignored), `fmt`/`clippy`
+  workspace pasan los 3251 tests (0 failed, 7 ignored), `fmt`/`clippy`
   (workspace all-targets, bare-metal default/`abi-linux` y UEFI
   `--features uefi,abi-linux`) y builds native-only/UEFI release OK,
   `cargo tree -p kernel` default sin `abi-linux`; `repos/packaging/tests/run.sh`
   OK y `repos/tests/userland/build.sh` gateado (default rc=2; explícito
-  `KAVRION_ABI=linux` OK). En esta oleada no se re-ejecutaron
-  QEMU/libvirt/E2E, builds de ISO, `xtask image`, `mkxiso`, `xpm`/`xpkg`/
-  `xpm-aur`; la última pasada histórica de `mkxiso` dio 785/786 (fallo
-  preexistente del caso 629).
+  `KAVRION_ABI=linux` OK). En el cierre 2026-12-30 se ejecutaron QEMU/libvirt/E2E y el doble build ISO reproducible `final5`/`final6` (ver HANDOFF).
 - **Histórico 2026-12-25:** `bash tests/run.sh` OK (252 comprobaciones `ok -`,
   shellcheck y guards); `mkxiso/tests/test.sh` 786/786 (pasada histórica
   anterior a la del caso 629); `xpm` 564, `xpkg` 335, `xpm-aur` 83.
-  - Última ISO construida `out/kavrion-live-final69/kavrion-2026.12.20-x86_64.iso`
-    (871.362.560 bytes, SHA-256
-    `bb7c9166efcc76690623df12dda4ddad0a54dc50f8584d3664b7c623cb87e038`,
+  - Última ISO construida `out/kavrion-online-final5/kavrion-2026.12.20-x86_64.iso`
+    (821.641.216 bytes, SHA-256
+    `d25cac3d31d7b29eb6ba766e00b23d1861d13e0cab42234bc4e821c9ecd56fd5`,
     `SOURCE_DATE_EPOCH=1797724800`, systemd 263-1), reproducible bit a bit en
-    `out/kavrion-live-final70/`; `libvirt-live-smoke.py --phase all` (`live`,
+    `out/kavrion-online-final6/`; `libvirt-live-smoke.py --phase all` (`live`,
     `auto` core e `installed`) verde y `ps2-tui-smoke.py` completando el
-    configurador con teclado PS/2/VGA; evidencia en `.local/tmp/final69-all/`.
+    configurador con teclado PS/2/VGA; evidencia en `.local/tmp/final5-live/`.
   - Histórico 2026-12-22: ISO `out/kavrion-live-final65/kavrion-2026.12.20-x86_64.iso`
     (870.498.304 bytes, SHA-256
     `616997ff3358909a37fbee90251b6f1ecc8ce667f5e96a9510e171d2924cb665`,

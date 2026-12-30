@@ -1,32 +1,29 @@
 # packaging — documentación
 
 
-> **Estado 2026-12-29 (corte de extracción/neutralización):** cambios
-> commiteados y pusheados a `dev` (sin merge a `main`) en `abi-linux`, `core`, `drivers`, `fs`, `gfx`, `net`,
+> **Estado 2026-12-30 (cierre A–E y extracción Linux completada):** cambios
+> commiteados, pusheados a `dev` y mergeados a `main` mediante PR en `abi-linux`, `core`, `drivers`, `fs`, `gfx`, `net`,
 > `services` y `tests`, además de la documentación actualizada. Validación
-> vigente: workspace con 3067 tests (0 failed, 1 ignored), `fmt`/`clippy`
+> vigente: workspace con 3251 tests (0 failed, 7 ignored), `fmt`/`clippy`
 > (workspace all-targets, bare-metal default/`abi-linux` y UEFI
 > `--features uefi,abi-linux`) OK, builds native-only y UEFI release OK,
 > `cargo tree -p kernel` default sin `abi-linux`, `repos/packaging/tests/run.sh`
 > OK y `repos/tests/userland/build.sh` gateado (default rc=2; explícito
-> `KAVRION_ABI=linux` OK). En esta oleada no se re-ejecutaron
-> QEMU/libvirt/E2E, builds de ISO, `xtask image`, `mkxiso`, `xpm`/`xpkg`/
-> `xpm-aur`; la última pasada histórica de `mkxiso` dio 785/786 (fallo
-> preexistente del caso 629).
+> `KAVRION_ABI=linux` OK). En el cierre 2026-12-30 se ejecutaron QEMU/libvirt/E2E, builds de ISO `final5`/`final6` reproducibles, `xtask image`, `mkxiso` vía `build-iso-online.sh` y `xpm`/`xpkg`/`xpm-aur`; `mkxiso/tests/test.sh` mantiene su última pasada histórica 785/786 (caso 629 preexistente).
 
-> **Histórico 2026-12-25 (última ISO construida):** están integradas las
+> **Actualización 2026-12-30 (última ISO construida):** están integradas las
 > correcciones de teclado PS/2/VGA, SMP con 10-16 vCPU, `O_NONBLOCK` de consola
 > (systemd 263), branding de systemd sin punto de versión y la consola GOP
 > monocroma a pantalla completa (sin franjas de color, con ANSI/cursor/UTF-8
 > para el TUI). La última ISO construida es
-> `out/kavrion-live-final69/kavrion-2026.12.20-x86_64.iso` (871.362.560 bytes,
+> `out/kavrion-online-final5/kavrion-2026.12.20-x86_64.iso` (821.641.216 bytes,
 > SHA-256
-> `bb7c9166efcc76690623df12dda4ddad0a54dc50f8584d3664b7c623cb87e038`,
+> `d25cac3d31d7b29eb6ba766e00b23d1861d13e0cab42234bc4e821c9ecd56fd5`,
 > `SOURCE_DATE_EPOCH=1797724800`, systemd 263-1), reproducible bit a bit en
-> `out/kavrion-live-final70/`; `libvirt-live-smoke.py --phase all` pasa
+> `out/kavrion-online-final6/`; `libvirt-live-smoke.py --phase all` pasa
 > `live`, `auto` core e `installed`, y `ps2-tui-smoke.py` recorre el
 > configurador completo con teclado PS/2/VGA. Evidencia en
-> `.local/tmp/final69-all/`. La validación interactiva full/Hyprland con
+> `.local/tmp/final5-live/`. La validación interactiva full/Hyprland con
 > `final65` queda como histórica.
 
 > **Histórico 2026-12-22:** el live Kavrion real está cerrado y validado:
@@ -146,12 +143,12 @@ no se compila con `cargo` y no contiene código de kernel.
   `mkxiso` con `mkxiso/profile` (online) y `mkxiso/profile-full` (Hyprland);
   `scripts/build-iso-online.sh` construye el ISO online sin `.xp` ni repo
   local, con kernel, scripts y herramientas directos. Última ISO construida
-  (2026-12-25; no re-ejecutada en la oleada 2026-12-29):
-  `out/kavrion-live-final69/kavrion-2026.12.20-x86_64.iso` (871.362.560 bytes),
+  (2026-12-25; re-ejecutada en el cierre 2026-12-30):
+  `out/kavrion-online-final5/kavrion-2026.12.20-x86_64.iso` (821.641.216 bytes),
   SHA-256
-  `bb7c9166efcc76690623df12dda4ddad0a54dc50f8584d3664b7c623cb87e038`,
+  `d25cac3d31d7b29eb6ba766e00b23d1861d13e0cab42234bc4e821c9ecd56fd5`,
   reproducible bit a bit con `SOURCE_DATE_EPOCH=1797724800` en
-  `out/kavrion-live-final70/`; histórica 2026-12-22:
+  `out/kavrion-online-final6/`; histórica 2026-12-22:
   `out/kavrion-live-final65/kavrion-2026.12.20-x86_64.iso` (SHA-256
   `616997ff3358909a37fbee90251b6f1ecc8ce667f5e96a9510e171d2924cb665`,
   reproducible en `out/kavrion-live-final66/`). El live arranca con
@@ -169,13 +166,12 @@ no se compila con `cargo` y no contiene código de kernel.
   extra, brand X, systemd branding, ext4 sin journal, desmontaje limpio, título
   sin Linux/Arch, keyrings, AUR/online y guardas de kernel/ISO legado), valida
   el esquema TOML, sha256, metadatos, `sb-sign-test.sh`, `shellcheck` y guardas
-  de layout. Validación vigente (2026-12-29): `repos/packaging/tests/run.sh`
-  OK. En el workspace pasan los 3067 tests (0 failed, 1 ignored), `fmt`/`clippy`
+  de layout. Validación vigente (2026-12-30): `repos/packaging/tests/run.sh`
+  OK. En el workspace pasan los 3251 tests (0 failed, 7 ignored), `fmt`/`clippy`
   host, bare-metal default/`abi-linux` y UEFI OK, builds native-only/UEFI release
   OK, `cargo tree -p kernel` default sin `abi-linux` y
   `repos/tests/userland/build.sh` gateado (default rc=2; explícito
-  `KAVRION_ABI=linux` OK). No se re-ejecutaron QEMU/libvirt/E2E, builds de ISO,
-  `xtask image`, `mkxiso`, `xpm`/`xpkg`/`xpm-aur` en esta oleada.
+  `KAVRION_ABI=linux` OK). En el cierre 2026-12-30 se ejecutaron QEMU/libvirt/E2E y el doble build ISO `final5`/`final6` reproducible (ver HANDOFF).
 - Validación histórica (2026-12-25): `tests/run.sh` OK (252 checks `ok -`,
   shellcheck y guards), `mkxiso/tests/test.sh` 786/786 (la última pasada
   histórica posterior dio 785/786 por el caso 629 preexistente), `xpm` 564,
@@ -277,9 +273,9 @@ no se compila con `cargo` y no contiene código de kernel.
 | Inscribir claves propias en OVMF | `kbi-y-secure-boot.md` §4 | `virt-fw-vars` / `efitools` | Documentado; smoke QEMU verificado |
 | Verificar Secure Boot en QEMU | `tecnica.md` §4.2 | `repos/tests/qemu/secureboot-smoke.py` | Verificado (negativo, positivo y KBI) |
 | Verificar TPM2 | `tecnica.md` §4.3 | `repos/tests/qemu/tpm-smoke.py`, `tpm2-diseno.md` | Kernel + firmware verificado; hardware pendiente |
-| Construir ISO | `instalador-y-iso/04-medio-live-y-pruebas.md` §7 | `scripts/build-iso-online.sh` + `mkxiso` (oficial, perfiles `profile`/`profile-full`); `iso/build-iso.sh` legado | Última ISO construida 2026-12-25 con live Kavrion real, reproducible bit a bit y validada en libvirt (`live`, `auto` core, `installed`); no re-ejecutada en la oleada 2026-12-29; `mkarchiso` legado |
+| Construir ISO | `instalador-y-iso/04-medio-live-y-pruebas.md` §7 | `scripts/build-iso-online.sh` + `mkxiso` (oficial, perfiles `profile`/`profile-full`); `iso/build-iso.sh` legado | Última ISO construida 2026-12-25 con live Kavrion real, reproducible bit a bit y validada en libvirt (`live`, `auto` core, `installed`); re-ejecutada en el cierre 2026-12-30; `mkarchiso` legado |
 | Publicar en `[x]` | `tecnica.md` §6 | — | No implementado; pendiente SBOM y publicación firmada |
-| Validar el empaquetado | `tecnica.md` §9 | `tests/run.sh` | `bash tests/run.sh` OK (2026-12-29); validación histórica 2026-12-25: 252 checks `ok -`, shellcheck y guards |
+| Validar el empaquetado | `tecnica.md` §9 | `tests/run.sh` | `bash tests/run.sh` OK (2026-12-30); validación histórica 2026-12-25: 252 checks `ok -`, shellcheck y guards |
 | Probar la instalación completa | `tecnica.md` §9.1 | paquetes, libvirt | Validación histórica desde el ISO online con live Kavrion (`live`, `auto` core e `installed`); E2E interactivo full/Hyprland y login gráfico SDDM con `final65` históricos |
 
 ## Comprobaciones rápidas
@@ -326,14 +322,14 @@ Cerrados el 2026-12-22:
 4. Marca visible X + Kavrion en `os-release`, `issue`, menús y KBI; títulos de
    arranque sin Linux/Arch.
 
-Cortes del 2026-12-29:
+Cortes del 2026-12-30:
 
 1. Antes de la pasada de extracción/neutralización: repositorios commiteados y
    mergeados a `main`/`dev`, con árbol limpio.
-2. Corte actual de extracción/neutralización: cambios commiteados y pusheados a `dev` (sin merge a `main`) en
+2. Corte actual de extracción/neutralización: cambios commiteados, pusheados a `dev` y mergeados a `main` mediante PR en
    `abi-linux`, `core`, `drivers`, `fs`, `gfx`, `net`, `services` y `tests`,
-   además de la documentación actualizada; validación vigente con 3067 tests
-   (0 failed, 1 ignored), `fmt`/`clippy` host, bare-metal y UEFI OK, builds
+   además de la documentación actualizada; validación vigente con 3251 tests
+   (0 failed, 7 ignored), `fmt`/`clippy` host, bare-metal y UEFI OK, builds
    native-only/UEFI release OK, `cargo tree` default sin `abi-linux`,
    `repos/packaging/tests/run.sh` OK y `repos/tests/userland/build.sh` gateado;
    sin re-ejecutar QEMU/libvirt/E2E, ISO/`xtask image`/`mkxiso`/`xpm`/`xpkg`/

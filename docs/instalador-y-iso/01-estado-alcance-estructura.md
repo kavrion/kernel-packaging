@@ -2,32 +2,29 @@
 
 [← Índice de instalador-y-iso](../instalador-y-iso.md) · [Siguiente: initramfs, empaquetado y aprovisionamiento →](02-initramfs-empaquetado-aprovisionamiento.md)
 
-> **Estado 2026-12-29 (corte de extracción/neutralización):** cambios
-> commiteados y pusheados a `dev` (sin merge a `main`) en `abi-linux`, `core`, `drivers`, `fs`, `gfx`, `net`,
+> **Estado 2026-12-30 (cierre A–E y extracción Linux completada):** cambios
+> commiteados, pusheados a `dev` y mergeados a `main` mediante PR en `abi-linux`, `core`, `drivers`, `fs`, `gfx`, `net`,
 > `services` y `tests`, además de la documentación actualizada. Validación
-> vigente: workspace con 3067 tests (0 failed, 1 ignored), `fmt`/`clippy`
+> vigente: workspace con 3251 tests (0 failed, 7 ignored), `fmt`/`clippy`
 > (workspace all-targets, bare-metal default/`abi-linux` y UEFI
 > `--features uefi,abi-linux`) OK, builds native-only y UEFI release OK,
 > `cargo tree -p kernel` default sin `abi-linux`, `repos/packaging/tests/run.sh`
 > OK y `repos/tests/userland/build.sh` gateado (default rc=2; explícito
-> `KAVRION_ABI=linux` OK). En esta oleada no se re-ejecutaron
-> QEMU/libvirt/E2E, builds de ISO, `xtask image`, `mkxiso`, `xpm`/`xpkg`/
-> `xpm-aur`; la última pasada histórica de `mkxiso` dio 785/786 (fallo
-> preexistente del caso 629).
+> `KAVRION_ABI=linux` OK). En el cierre 2026-12-30 se ejecutaron QEMU/libvirt/E2E, builds de ISO `final5`/`final6` reproducibles, `xtask image`, `mkxiso` vía `build-iso-online.sh` y `xpm`/`xpkg`/`xpm-aur`; `mkxiso/tests/test.sh` mantiene su última pasada histórica 785/786 (caso 629 preexistente).
 
-> **Histórico 2026-12-25 (última ISO construida):** están integradas las
+> **Actualización 2026-12-30 (última ISO construida):** están integradas las
 > correcciones de teclado PS/2/VGA, SMP con 10-16 vCPU, `O_NONBLOCK` de consola
 > (systemd 263), branding de systemd sin punto de versión y la consola GOP
 > monocroma a pantalla completa (sin franjas de color, con ANSI/cursor/UTF-8
 > para el TUI). La última ISO construida es
-> `out/kavrion-live-final69/kavrion-2026.12.20-x86_64.iso` (871.362.560 bytes,
+> `out/kavrion-online-final5/kavrion-2026.12.20-x86_64.iso` (821.641.216 bytes,
 > SHA-256
-> `bb7c9166efcc76690623df12dda4ddad0a54dc50f8584d3664b7c623cb87e038`,
+> `d25cac3d31d7b29eb6ba766e00b23d1861d13e0cab42234bc4e821c9ecd56fd5`,
 > `SOURCE_DATE_EPOCH=1797724800`, systemd 263-1), reproducible bit a bit en
-> `out/kavrion-live-final70/`; `libvirt-live-smoke.py --phase all` pasa
+> `out/kavrion-online-final6/`; `libvirt-live-smoke.py --phase all` pasa
 > `live`, `auto` core e `installed`, y `ps2-tui-smoke.py` recorre el
 > configurador completo con teclado PS/2/VGA. Evidencia en
-> `.local/tmp/final69-all/`. La validación interactiva full/Hyprland con
+> `.local/tmp/final5-live/`. La validación interactiva full/Hyprland con
 > `final65` queda como histórica.
 
 > **Histórico 2026-12-22 (live Kavrion real):** la ISO final vigente es
@@ -75,22 +72,20 @@
 > none/sway/hyprland/niri/kde/gnome, extras, virtualización y NetworkManager),
 > con cancelación segura sin JSON y log completo en `/tmp/kavrion-install.log`.
 
-## Estado vigente (2026-12-29)
+## Estado vigente (2026-12-30)
 
-- Cambios commiteados y pusheados a `dev` (sin merge a `main`) en `abi-linux`, `core`, `drivers`, `fs`, `gfx`,
+- Cambios commiteados, pusheados a `dev` y mergeados a `main` mediante PR en `abi-linux`, `core`, `drivers`, `fs`, `gfx`,
   `net`, `services` y `tests` (corte de extracción/neutralización), además de
   la documentación actualizada.
-- Validación: workspace con 3067 tests (0 failed, 1 ignored), `fmt`/`clippy`
+- Validación: workspace con 3251 tests (0 failed, 7 ignored), `fmt`/`clippy`
   host, bare-metal default/`abi-linux` y UEFI OK, builds native-only/UEFI
   release OK, `cargo tree -p kernel` default sin `abi-linux`,
   `repos/packaging/tests/run.sh` OK y `repos/tests/userland/build.sh` gateado
-  (default rc=2; explícito `KAVRION_ABI=linux` OK); no se re-ejecutaron
-  QEMU/libvirt/E2E, builds de ISO, `xtask image`, `mkxiso`,
-  `xpm`/`xpkg`/`xpm-aur` en la última oleada. Última pasada histórica de
+  (default rc=2; explícito `KAVRION_ABI=linux` OK); se ejecutaron QEMU/libvirt/E2E y el doble build ISO reproducible `final5`/`final6` en el cierre 2026-12-30. Última pasada histórica de
   `mkxiso`: 785/786 (fallo preexistente del caso 629).
-- Última ISO construida (2026-12-25; no re-ejecutada): ver bloque histórico
-  `final69`; validación libvirt/PS2-TUI con evidencia en
-  `.local/tmp/final69-all/`.
+- Última ISO construida (2026-12-30): ver bloque histórico
+  `final5`; validación libvirt/PS2-TUI con evidencia en
+  `.local/tmp/final5-live/`.
 
 ## Estado histórico (2026-12-22)
 
